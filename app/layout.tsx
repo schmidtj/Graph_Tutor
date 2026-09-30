@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import Link from "next/link";
-import { ThemeProvider } from "next-themes";
+import { SiteNav } from "@/components/SiteNav";
+import { ThemeProvider } from "@/components/ThemeProvider";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import "katex/dist/katex.min.css";
@@ -16,13 +16,6 @@ const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
 });
-
-const NAV = [
-  { href: "/", label: "Dashboard" },
-  { href: "/graph", label: "Knowledge graph" },
-  { href: "/review", label: "Review" },
-  { href: "/settings", label: "Settings" },
-] as const;
 
 export const metadata: Metadata = {
   title: "Graph Tutor",
@@ -40,22 +33,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
           <TooltipProvider>
             <header className="border-b">
-              <nav className="mx-auto flex max-w-5xl items-center gap-6 px-4 py-3">
-                <Link href="/" className="font-semibold">
-                  Graph Tutor
-                </Link>
-                {NAV.map((item) => (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    className="text-sm text-muted-foreground"
-                  >
-                    {item.label}
-                  </Link>
-                ))}
-              </nav>
+              <SiteNav />
             </header>
-            <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8">{children}</main>
+            <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8">{children}</main>
             <Toaster />
           </TooltipProvider>
         </ThemeProvider>
