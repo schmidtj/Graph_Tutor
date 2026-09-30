@@ -140,7 +140,8 @@ export const PlanNodeInput = z.object({
 export const PresentPlanInput = z.object({
   approach: z.string().min(1),
   nodes: z.array(PlanNodeInput).min(1),
-  edges: z.array(z.object({ from: z.string(), to: z.string() })),
+  /** `from` depends on `to`, matching DependencyEdge. `why` is one short reason. */
+  edges: z.array(z.object({ from: z.string(), to: z.string(), why: z.string().optional() })),
   goalKey: z.string(),
 });
 export type PresentPlanInput = z.infer<typeof PresentPlanInput>;
@@ -149,6 +150,7 @@ export type PlanNode = z.infer<typeof PlanNodeInput> & { conceptId: ConceptId; s
 export type LessonPlan = {
   approach: string;
   nodes: PlanNode[];
+  /** `from` depends on `to`, matching DependencyEdge. */
   edges: { from: string; to: string }[];
   goalKey: string;
   approved: boolean;

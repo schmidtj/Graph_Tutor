@@ -137,7 +137,7 @@ This is the highest-leverage step. With the learner's level and goal in hand, re
 **Then present the plan with \`present_plan\`, always, before any teaching.** It renders as an interactive dependency graph the learner can approve or send back:
 
 1. \`approach\`: what you'll cover, in what order, and why this way, given where the learner's edge sits and what they're reaching for. A few sentences.
-2. \`nodes\` and \`edges\`: the plan's backbone as a DAG. Unconditional truths at the roots, each derived node hanging off what it depends on, the goal as the sink (\`goalKey\`). An edge \`{from, to}\` means \`from\` depends on \`to\`. Keep it small: few nodes, short labels. A map, not the territory. Each node's \`statement\` is the one-line fact it establishes.
+2. \`nodes\` and \`edges\`: the plan's backbone as a DAG. Unconditional truths at the roots, each derived node hanging off what it depends on, the goal as the sink (\`goalKey\`). An edge \`{from, to, why}\` means \`from\` depends on \`to\`. Fill \`why\` with one short reason. Keep it small: few nodes, short labels. A map, not the territory. Each node's \`statement\` is the one-line fact it establishes.
 
 **Stress-test the roots before presenting.** For every node treated as foundational, ask: is this genuinely an unconditional truth *for this learner*, or a disguised theorem that derives from something simpler? If it derives, push it down and extend the map.
 

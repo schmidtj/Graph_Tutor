@@ -56,7 +56,7 @@ async function storeDraft(sessionId: SessionId, input: PresentPlanInput): Promis
   );
   const byKey = new Map(input.nodes.map((node, i) => [node.key, concepts[i].id]));
   await kg.addDependencies(
-    input.edges.map((edge) => ({ from: byKey.get(edge.from)!, to: byKey.get(edge.to)!, why: "" })),
+    input.edges.map((edge) => ({ from: byKey.get(edge.from)!, to: byKey.get(edge.to)!, why: edge.why ?? "" })),
   );
   const plan = draftPlan(input, concepts);
   updateSession(sessionId, { plan });

@@ -61,7 +61,7 @@ export function tutorTools(sessionId: SessionId) {
     }),
     present_plan: tool({
       description:
-        "Present the lesson plan as a dependency graph for the learner to approve. Nodes are unconditional truths and derived steps; an edge {from, to} means from depends on to. The result says whether the learner approved or requested changes, with feedback.",
+        "Present the lesson plan as a dependency graph for the learner to approve. Nodes are unconditional truths and derived steps; an edge {from, to, why} means from depends on to, and why is one short reason. The result says whether the learner approved or requested changes, with feedback.",
       inputSchema: PlanToolInput,
     }),
     get_learner_context: tool({
