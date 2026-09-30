@@ -75,7 +75,7 @@ export function graphStylesheet(p: GraphPalette): StylesheetJson {
       },
     },
     ...toneRules,
-    { selector: "node[?goal]", style: { "border-width": 3, "border-color": p.goal, "font-weight": 700 } },
+    { selector: "node[?goal]", style: { "border-width": 5, "border-style": "double", "border-color": p.goal, "font-weight": 700 } },
     { selector: 'node[tone = "plan_current"]', style: { "border-width": 2.5 } },
     { selector: "node.selected", style: { "border-width": 3, "border-color": p.selected, "overlay-color": p.selected, "overlay-opacity": 0.08, "overlay-padding": 5 } },
     { selector: "node.dimmed", style: { opacity: 0.35 } },

@@ -20,6 +20,15 @@ function loadCytoscape(): Promise<CytoscapeFactory> {
 }
 
 const LAYOUT = { name: "dagre", rankDir: "TB", nodeSep: 28, rankSep: 46, edgeSep: 10, padding: 16 } as const;
+const MAX_FIT_ZOOM = 1.25;
+
+function fitCalmly(cy: Core) {
+  cy.fit(undefined, 16);
+  if (cy.zoom() > MAX_FIT_ZOOM) {
+    cy.zoom(MAX_FIT_ZOOM);
+    cy.center();
+  }
+}
 
 export type CytoscapeHandle = { zoomBy(factor: number): void; fit(): void };
 
@@ -97,7 +106,7 @@ export const CytoscapeCanvas = forwardRef<CytoscapeHandle, Props>(function Cytos
       cy.add(elements);
     });
     cy.layout(LAYOUT).run();
-    cy.fit(undefined, 16);
+    fitCalmly(cy);
   }, [cy, elements]);
 
   useEffect(() => {
@@ -117,7 +126,7 @@ export const CytoscapeCanvas = forwardRef<CytoscapeHandle, Props>(function Cytos
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         cy.resize();
-        cy.fit(undefined, 16);
+        fitCalmly(cy);
       });
     });
     observer.observe(el);

@@ -148,8 +148,12 @@ export function QuizCard({ quiz, grade, onAnswer, autoFocus = false }: QuizCardP
               <Markdown inline className="min-w-0 flex-1">
                 {o.label}
               </Markdown>
-              {mark === "hit" || mark === "missed" ? <CheckIcon className="mt-0.5 size-4 shrink-0 text-success" aria-hidden /> : null}
-              {mark === "wrong" ? <XIcon className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden /> : null}
+              {mark && mark !== "none" ? (
+                <span className="mt-0.5 flex shrink-0 items-center gap-1 text-xs text-muted-foreground" aria-hidden>
+                  {mark === "missed" ? "Correct answer" : "Your answer"}
+                  {mark === "wrong" ? <XIcon className="size-4 text-destructive" /> : <CheckIcon className="size-4 text-success" />}
+                </span>
+              ) : null}
             </button>
           );
         })}

@@ -55,7 +55,7 @@ export function PlanCard({ plan, result, onRespond }: PlanCardProps) {
       <div className="mt-4 rounded-xl border bg-background/60 p-2">
         <PlanDag plan={plan} className="h-72" />
       </div>
-      <p className="mt-2 text-xs text-muted-foreground">Each step builds on the ones above it. The outlined step is where you&apos;re headed.</p>
+      <p className="mt-2 text-xs text-muted-foreground">Each step builds on the ones above it. The double outline marks your goal.</p>
 
       {response ? (
         <div role="status" className="mt-5 border-t pt-4 text-sm">
