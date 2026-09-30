@@ -6,17 +6,23 @@ import type { ChatItem } from "@/lib/api-types";
 import { isNearBottom, nextTurnWait, thinkingWait } from "@/lib/ui/session";
 
 function useElapsedSeconds(active: boolean): number {
-  const started = useRef<number | null>(null);
-  const [now, setNow] = useState(() => Date.now());
-  if (!active) started.current = null;
-  else if (started.current === null) started.current = Date.now();
+  const startedAt = useRef<number | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+  if (!active && elapsed !== 0) setElapsed(0);
   useEffect(() => {
     if (!active) return;
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
+    startedAt.current = Date.now();
+    const id = window.setInterval(() => {
+      const started = startedAt.current;
+      if (started === null) return;
+      setElapsed(Math.max(0, Math.floor((Date.now() - started) / 1000)));
+    }, 1000);
+    return () => {
+      window.clearInterval(id);
+      startedAt.current = null;
+    };
   }, [active]);
-  if (!active || started.current === null) return 0;
-  return Math.max(0, Math.floor((now - started.current) / 1000));
+  return active ? elapsed : 0;
 }
 
 function scrollToBottom() {
@@ -76,9 +82,9 @@ export function ChatColumn({ items, actions, streaming }: { items: ChatItem[]; a
 
   const visible = items.filter((i) => i.kind !== "assistant_text" || i.markdown !== "");
   const visibleIds = visible.map((item) => item.id);
-  const baseline = useRef<readonly string[] | null>(null);
-  const turn = nextTurnWait(baseline.current, streaming, visibleIds);
-  baseline.current = turn.baseline;
+  const [baseline, setBaseline] = useState<readonly string[] | null>(null);
+  const turn = nextTurnWait(baseline, streaming, visibleIds);
+  if (turn.baseline !== baseline) setBaseline(turn.baseline);
   const elapsed = useElapsedSeconds(turn.waiting);
   const last = visible.at(-1);
   const writing = last?.kind === "assistant_text" && last.streaming;
