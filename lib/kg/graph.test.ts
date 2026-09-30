@@ -21,22 +21,26 @@ describe("resolveConcepts", () => {
     const [repeated] = await kg.resolveConcepts([input("Covector field", "A field of covectors.")]);
     expect(repeated?.id).toBe(created?.id);
 
-    setCanonicalizer(async (items) =>
-      items.map((item) => ({
+    let calls = 0;
+    setCanonicalizer(async (items) => {
+      calls += 1;
+      return items.map((item) => ({
         index: item.index,
         existingId:
           item.input.name === "1-form"
             ? (item.candidates.find((candidate) => candidate.name === "Covector field")?.id ?? null)
             : null,
-      })),
-    );
+      }));
+    });
 
     const [synonym] = await kg.resolveConcepts([input("1-form", "A smooth covector field.")]);
     expect(synonym?.id).toBe(created?.id);
-    expect(synonym?.aliases).toEqual(["1-form"]);
+    expect(calls).toBe(1);
+    expect((await kg.conceptDetail(created!.id))?.aliases).toEqual(["1-form"]);
 
     const [again] = await kg.resolveConcepts([input("1-form", "A smooth covector field.")]);
     expect(again?.id).toBe(created?.id);
+    expect(calls).toBe(1);
     expect(again?.aliases).toEqual(["1-form"]);
   });
 });

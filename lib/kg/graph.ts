@@ -267,11 +267,12 @@ async function appendAlias(concept: Concept, alias: string): Promise<Concept> {
   if (concept.name.toLowerCase() === key || concept.aliases.some((item) => item.toLowerCase() === key)) {
     return concept;
   }
-  await cypher(
-    "MATCH (c:Concept {id: $id}) SET c.aliases = list_append(c.aliases, $alias) RETURN c.id AS id",
-    { id: concept.id, alias: trimmed },
-  );
-  return { ...concept, aliases: [...concept.aliases, trimmed] };
+  const aliases = [...concept.aliases, trimmed];
+  await cypher("MATCH (c:Concept {id: $id}) SET c.aliases = $aliases RETURN c.aliases AS aliases", {
+    id: concept.id,
+    aliases,
+  });
+  return { ...concept, aliases };
 }
 
 async function resolveConcepts(inputs: ConceptInput[]): Promise<Concept[]> {
