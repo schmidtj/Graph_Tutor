@@ -1,23 +1,42 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChatItemView, type ChatActions } from "@/components/chat/registry";
 import type { ChatItem } from "@/lib/api-types";
-import { isNearBottom } from "@/lib/ui/session";
+import { isNearBottom, nextTurnWait, thinkingWait } from "@/lib/ui/session";
+
+function useElapsedSeconds(active: boolean): number {
+  const started = useRef<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  if (!active) started.current = null;
+  else if (started.current === null) started.current = Date.now();
+  useEffect(() => {
+    if (!active) return;
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [active]);
+  if (!active || started.current === null) return 0;
+  return Math.max(0, Math.floor((now - started.current) / 1000));
+}
 
 function scrollToBottom() {
   window.scrollTo({ top: document.documentElement.scrollHeight });
 }
 
-function StreamingIndicator({ writing }: { writing: boolean }) {
+function StreamingIndicator({ mode, elapsed }: { mode: "waiting" | "writing" | "thinking"; elapsed: number }) {
+  const wait = thinkingWait(elapsed);
   return (
-    <div role="status" aria-live="polite" className="flex items-center gap-2 text-sm text-muted-foreground">
-      <span className="flex gap-1" aria-hidden>
-        {[0, 150, 300].map((delay) => (
-          <span key={delay} className="size-1.5 animate-bounce rounded-full bg-primary/60 motion-reduce:animate-none" style={{ animationDelay: `${delay}ms` }} />
-        ))}
-      </span>
-      <span className={writing ? "sr-only" : undefined}>{writing ? "Your tutor is writing" : "Thinking"}</span>
+    <div role="status" aria-live="polite" className="flex flex-col gap-1 text-sm text-muted-foreground">
+      <div className="flex items-center gap-2">
+        <span className="flex gap-1" aria-hidden>
+          {[0, 150, 300].map((delay) => (
+            <span key={delay} className="size-1.5 animate-bounce rounded-full bg-primary/60 motion-reduce:animate-none" style={{ animationDelay: `${delay}ms` }} />
+          ))}
+        </span>
+        {mode === "waiting" ? <span aria-hidden>{wait.label}</span> : null}
+        <span className={mode === "thinking" ? undefined : "sr-only"}>{mode === "writing" ? "Your tutor is writing" : "Thinking"}</span>
+      </div>
+      {mode === "waiting" && wait.hint ? <p className="max-w-[70ch] text-xs leading-5">{wait.hint}</p> : null}
     </div>
   );
 }
@@ -56,9 +75,15 @@ export function ChatColumn({ items, actions, streaming }: { items: ChatItem[]; a
   }, [items]);
 
   const visible = items.filter((i) => i.kind !== "assistant_text" || i.markdown !== "");
+  const visibleIds = visible.map((item) => item.id);
+  const baseline = useRef<readonly string[] | null>(null);
+  const turn = nextTurnWait(baseline.current, streaming, visibleIds);
+  baseline.current = turn.baseline;
+  const elapsed = useElapsedSeconds(turn.waiting);
   const last = visible.at(-1);
   const writing = last?.kind === "assistant_text" && last.streaming;
   const latestId = last?.id;
+  const mode = turn.waiting ? "waiting" : writing ? "writing" : "thinking";
 
   return (
     <ol ref={listRef} aria-label="Conversation" className="flex flex-col gap-6 pb-2">
@@ -69,7 +94,7 @@ export function ChatColumn({ items, actions, streaming }: { items: ChatItem[]; a
       ))}
       {streaming ? (
         <li>
-          <StreamingIndicator writing={writing} />
+          <StreamingIndicator mode={mode} elapsed={elapsed} />
         </li>
       ) : null}
     </ol>
