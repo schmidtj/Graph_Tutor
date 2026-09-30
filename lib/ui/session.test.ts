@@ -1,0 +1,43 @@
+import { describe, expect, it } from "vitest";
+import type { ChatItem } from "@/lib/api-types";
+import { phaseSteps } from "@/lib/ui/phases";
+import { graphRefreshKey, isNearBottom, slugify } from "@/lib/ui/session";
+
+describe("graphRefreshKey", () => {
+  it("changes when a quiz is graded or a step event arrives, not while text streams", () => {
+    const items: ChatItem[] = [
+      { kind: "assistant_text", id: "a", markdown: "hi", streaming: true },
+      { kind: "quiz", id: "q1", quiz: null, grade: null },
+      { kind: "quiz", id: "q2", quiz: null, grade: { quizId: "x", outcome: { kind: "correct" }, correctValues: [], explanation: "" } },
+      { kind: "node_event", id: "n1", nodeKey: "k", label: "K", event: "done" },
+    ];
+    expect(graphRefreshKey(items)).toBe("q2,n1");
+    expect(graphRefreshKey([{ ...items[0], markdown: "hi there" } as ChatItem, ...items.slice(1)])).toBe("q2,n1");
+  });
+});
+
+describe("isNearBottom", () => {
+  it("is true within the threshold of the bottom", () => {
+    expect(isNearBottom({ scrollTop: 840, viewportHeight: 1000, scrollHeight: 2000 })).toBe(true);
+    expect(isNearBottom({ scrollTop: 800, viewportHeight: 1000, scrollHeight: 2000 })).toBe(false);
+  });
+});
+
+describe("slugify", () => {
+  it("makes a readable file name from a goal", () => {
+    expect(slugify("What is a derivative, really?")).toBe("what-is-a-derivative-really");
+    expect(slugify("Teach me: Möbius strips")).toBe("teach-me-mobius-strips");
+    expect(slugify("???")).toBe("lesson");
+  });
+});
+
+describe("phaseSteps", () => {
+  it("marks earlier phases complete and the active one current", () => {
+    expect(phaseSteps("plan")).toEqual([
+      { phase: "probe", state: "complete" },
+      { phase: "plan", state: "current" },
+      { phase: "teach", state: "upcoming" },
+    ]);
+    expect(phaseSteps("done").map((s) => s.state)).toEqual(["complete", "complete", "complete"]);
+  });
+});
