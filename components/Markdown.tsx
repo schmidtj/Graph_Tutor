@@ -1,8 +1,8 @@
 "use client";
 
+import katex from "katex";
 import { memo, useMemo } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
-import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { Mermaid, MermaidSource } from "@/components/Mermaid";
@@ -10,9 +10,11 @@ import { fenceIsClosed, fenceLanguage, hastText, splitUnclosedMath } from "@/lib
 import { cn } from "@/lib/utils";
 
 const remarkPlugins = [remarkGfm, remarkMath];
-const rehypePlugins: Parameters<typeof ReactMarkdown>[0]["rehypePlugins"] = [
-  [rehypeKatex, { throwOnError: false, strict: "ignore", errorColor: "currentColor" }],
-];
+
+// rehype-katex bundles its own older KaTeX, whose markup doesn't match the stylesheet the layout loads.
+function renderMath(tex: string, displayMode: boolean): { __html: string } {
+  return { __html: katex.renderToString(tex, { displayMode, throwOnError: false, strict: "ignore", errorColor: "currentColor" }) };
+}
 
 type MarkdownProps = {
   children: string;
@@ -26,6 +28,7 @@ function MarkdownImpl({ children, streaming = false, inline = false, className }
   const components = useMemo<Components>(
     () => ({
       pre({ node, children: rendered, ...rest }) {
+        if (node && fenceLanguage(node) === "math") return <div className="math math-display" dangerouslySetInnerHTML={renderMath(hastText(node), true)} />;
         if (node && fenceLanguage(node) === "mermaid") {
           const source = hastText(node).trimEnd();
           const start = node.position?.start.offset;
@@ -35,6 +38,16 @@ function MarkdownImpl({ children, streaming = false, inline = false, className }
           return <Mermaid source={source} />;
         }
         return <pre {...rest}>{rendered}</pre>;
+      },
+      code({ node, className: codeClass, children: rendered, ...rest }) {
+        if (node && codeClass?.split(" ").includes("math-inline")) {
+          return <span className="math math-inline" dangerouslySetInnerHTML={renderMath(hastText(node), false)} />;
+        }
+        return (
+          <code className={codeClass} {...rest}>
+            {rendered}
+          </code>
+        );
       },
       a({ node, ...rest }) {
         void node;
@@ -46,7 +59,7 @@ function MarkdownImpl({ children, streaming = false, inline = false, className }
 
   return (
     <div className={cn("lesson", inline && "lesson-inline max-w-none", className)}>
-      <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
+      <ReactMarkdown remarkPlugins={remarkPlugins} components={components}>
         {settled}
       </ReactMarkdown>
       {pending ? (
