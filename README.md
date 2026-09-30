@@ -1,36 +1,32 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Graph Tutor
 
-## Getting Started
+A local, single-user AI tutor based on [amosblomqvist/learn](https://github.com/amosblomqvist/learn). It finds the edge of what you know with graded quizzes, plans a path from your foundations to your goal, then teaches one step at a time. Everything you learn is saved to a knowledge graph that later lessons build on, and spaced reviews keep it fresh.
 
-First, run the development server:
+## Run it
+
+Requires Bun, Node 22 or later, and `OPENROUTER_API_KEY` in your environment.
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+bun install
+bun run build
+bun run start -- -p 3010
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open http://localhost:3010. For development, use `bun run dev -- -p 3010`.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Data lives in `./data` (`app.db` for sessions, quizzes, and reviews, and `graph.lbug` for the knowledge graph). Delete that folder to start fresh. Set `DATA_DIR` to use a different location.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Models
 
-## Learn More
+Settings has one OpenRouter model per role: tutor, researcher, canonicalizer, visual, and vision. The default tutor is `anthropic/claude-sonnet-5.5`, which starts a turn in about 5 to 9 seconds. `moonshotai/kimi-k3` also teaches well, but its long hidden reasoning can make a turn take several minutes.
 
-To learn more about Next.js, take a look at the following resources:
+## Checks
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+bunx next typegen && bun run typecheck && bun run lint && bun run test
+SMOKE_BASE_URL=http://localhost:3010 bun scripts/smoke-session.ts
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+The smoke script plays a learner end to end over HTTP. It also asserts that no quiz answer reaches the browser before grading. It writes a real session into whatever data directory the server uses.
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Scripts that open both databases directly, such as `scripts/smoke-graph.ts`, must run under Node (`node --experimental-strip-types --import ./scripts/register-alias.mjs <script>`). Bun crashes when it loads both native modules.
