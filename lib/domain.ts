@@ -207,7 +207,7 @@ export const MODEL_ROLES = ["tutor", "researcher", "canonicalizer", "visual", "v
 export type ModelRole = (typeof MODEL_ROLES)[number];
 
 export const DEFAULT_MODELS: Record<ModelRole, string> = {
-  tutor: "moonshotai/kimi-k3",
+  tutor: "anthropic/claude-sonnet-5.5",
   researcher: "z-ai/glm-5.3",
   canonicalizer: "google/gemini-3.8-flash",
   visual: "anthropic/claude-sonnet-5.5",
