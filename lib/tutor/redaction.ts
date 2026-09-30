@@ -6,6 +6,47 @@ const QUIZ = "quiz";
 const HIDDEN_QUIZ_ERROR = "The quiz could not be shown.";
 
 /**
+ * Runs before the turn is stored. createQuiz either keeps the call, or replaces it
+ * with an output error that carries InvalidQuizError's message. A dropped call gives
+ * the model nothing to rewrite. The browser transform below replaces that message.
+ */
+export function settleQuizChunks(sessionId: SessionId | null): TransformStream<UIMessageChunk, UIMessageChunk> {
+  return new TransformStream({
+    async transform(chunk, controller) {
+      if (chunk.type !== "tool-input-available" || chunk.toolName !== QUIZ) {
+        controller.enqueue(chunk);
+        return;
+      }
+      const parsed = QuizInput.safeParse(chunk.input);
+      if (!parsed.success) {
+        controller.enqueue(quizCallError(chunk, parsed.error.issues.map((issue) => issue.message).join("; ")));
+        return;
+      }
+      try {
+        await createQuiz(chunk.toolCallId, parsed.data, sessionId);
+        controller.enqueue(chunk);
+      } catch (error) {
+        controller.enqueue(quizCallError(chunk, error instanceof Error ? error.message : String(error)));
+      }
+    },
+  });
+}
+
+function quizCallError(
+  chunk: { toolCallId: string; input: unknown; dynamic?: boolean },
+  errorText: string,
+): UIMessageChunk {
+  return {
+    type: "tool-input-error",
+    toolCallId: chunk.toolCallId,
+    toolName: QUIZ,
+    input: chunk.input,
+    errorText,
+    ...(chunk.dynamic ? { dynamic: true } : {}),
+  };
+}
+
+/**
  * Runs on the UI message stream after persistence and before the browser. Quiz input
  * deltas are dropped, and each complete quiz input is replaced by its PublicQuiz.
  * Only whitelisted fields are forwarded, so provider metadata and SDK error text

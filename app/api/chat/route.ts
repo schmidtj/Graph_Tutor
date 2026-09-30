@@ -16,7 +16,7 @@ import { getSettings } from "@/lib/settings";
 import { mergeIncomingMessage, type ClientToolOutput } from "@/lib/tutor/merge";
 import { activeToolsFor, nextPhase } from "@/lib/tutor/phases";
 import { draftPlanChunks } from "@/lib/tutor/plan";
-import { redactQuizChunks } from "@/lib/tutor/redaction";
+import { redactQuizChunks, settleQuizChunks } from "@/lib/tutor/redaction";
 import { getSession, loadMessages, saveMessages, updateSession, type SessionRecord } from "@/lib/tutor/store";
 import { buildSystemPrompt } from "@/lib/tutor/systemPrompt";
 import { tutorTools } from "@/lib/tutor/tools";
@@ -106,7 +106,9 @@ export async function POST(request: Request) {
     onError: errorText,
     execute: ({ writer }) => {
       writer.merge(
-        toUIMessageStream({ stream: result.stream, tools, onError: errorText }).pipeThrough(draftPlanChunks(sessionId)),
+        toUIMessageStream({ stream: result.stream, tools, onError: errorText })
+          .pipeThrough(draftPlanChunks(sessionId))
+          .pipeThrough(settleQuizChunks(sessionId)),
       );
     },
     onEnd: ({ messages }) => saveMessages(sessionId, messages),

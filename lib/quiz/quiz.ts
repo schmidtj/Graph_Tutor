@@ -42,6 +42,48 @@ function sameSet(left: string[], right: string[]): boolean {
   return true;
 }
 
+/** Labels shorter than this are not distinctive enough to treat as leaks ("-1", "4"). */
+const MIN_LEAK_LABEL_LENGTH = 6;
+
+const JUSTIFICATION = /\b(because|therefore|so that)\b/;
+
+function normalized(text: string): string {
+  return text.toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+function assertNoAnswerLeak(input: QuizInput): void {
+  const correct = new Set(correctValuesOf(input.correctAnswer));
+  const surfaces: { name: "question" | "details"; text: string }[] = [
+    { name: "question", text: normalized(input.question) },
+  ];
+  if (input.details) surfaces.push({ name: "details", text: normalized(input.details) });
+
+  for (const option of input.options) {
+    if (!correct.has(option.value)) continue;
+    const label = normalized(option.label);
+    if (label.length < MIN_LEAK_LABEL_LENGTH) continue;
+    const hit = surfaces.find((surface) => surface.text.includes(label));
+    if (!hit) continue;
+    const verb = hit.name === "details" ? "contain" : "contains";
+    throw new InvalidQuizError(
+      `The ${hit.name} ${verb} the correct option "${option.label}". Remove it from the ${hit.name}.`,
+    );
+  }
+
+  const marked = input.options.flatMap((option) => {
+    const word = normalized(option.label).match(JUSTIFICATION)?.[1];
+    return word ? [{ option, word }] : [];
+  });
+  const correctMarked = marked.filter((entry) => correct.has(entry.option.value));
+  const incorrectMarked = marked.some((entry) => !correct.has(entry.option.value));
+  const leaked = correctMarked[0];
+  if (leaked && !incorrectMarked) {
+    throw new InvalidQuizError(
+      `The correct option "${leaked.option.label}" uses "${leaked.word}" and the other options do not. Make every option a bare claim.`,
+    );
+  }
+}
+
 function assertAnswersExist(input: QuizInput): string[] {
   const values = new Set(input.options.map((option) => option.value));
   if (values.size !== input.options.length) throw new InvalidQuizError("option values must be unique");
@@ -95,6 +137,7 @@ export async function createQuiz(
 
   const input = QuizInputSchema.parse(rawInput);
   assertAnswersExist(input);
+  assertNoAnswerLeak(input);
   const concepts = await kg.resolveConcepts(input.concepts);
   const displayOptions = input.shuffle === false ? input.options : shuffleOptions(input.options);
   getDb()
