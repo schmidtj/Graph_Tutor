@@ -53,6 +53,14 @@ export function FixtureGallery() {
             Toggle light and dark
           </Button>
         </div>
+        <nav aria-label="Pages on fixture data" className="flex w-full flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+          <span className="text-muted-foreground">Pages on fixture data:</span>
+          {(["dashboard", "graph", "review", "settings"] as const).map((page) => (
+            <Link key={page} href={`/dev/fixtures/pages/${page}`} className="text-primary capitalize underline-offset-4 hover:underline">
+              {page}
+            </Link>
+          ))}
+        </nav>
       </header>
 
       <Section id="stepper" title="Phase stepper">
