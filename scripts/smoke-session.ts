@@ -72,7 +72,8 @@ async function streamTurn(sessionId: string, message: UIMessage): Promise<UIMess
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ sessionId, message }),
-  });
+    timeout: false,
+  } as RequestInit);
   assert(response.ok, `POST /api/chat returned ${response.status}: ${await response.clone().text()}`);
   const raw = await response.text();
   browserBytes += raw;
@@ -102,7 +103,8 @@ async function streamTurn(sessionId: string, message: UIMessage): Promise<UIMess
     assistant = snapshot;
   }
   assert(assistant, "the chat stream produced an assistant message");
-  const text = assistant.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join(" ").trim();
+  const newParts = assistant.parts.slice(message.role === "assistant" ? message.parts.length : 0);
+  const text = newParts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join(" ").trim();
   if (text) log(`tutor: ${text.length > 300 ? `${text.slice(0, 300)}…` : text}`);
   return assistant;
 }

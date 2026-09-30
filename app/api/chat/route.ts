@@ -112,5 +112,8 @@ export async function POST(request: Request) {
     onEnd: ({ messages }) => saveMessages(sessionId, messages),
   });
 
-  return createUIMessageStreamResponse({ stream: stream.pipeThrough(redactQuizChunks(sessionId)) });
+  const [browser, server] = stream.pipeThrough(redactQuizChunks(sessionId)).tee();
+  // Draining a server-side branch keeps the turn running, and onEnd persisting, after the browser disconnects.
+  void server.pipeTo(new WritableStream()).catch(() => {});
+  return createUIMessageStreamResponse({ stream: browser });
 }

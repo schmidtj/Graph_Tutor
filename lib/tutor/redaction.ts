@@ -66,7 +66,7 @@ const PROVIDER_METADATA_KEYS = ["providerMetadata", "callProviderMetadata", "res
 /** Providers such as OpenRouter attach the reasoning text to provider metadata on text and tool chunks. */
 function withoutProviderMetadata<T extends object>(value: T): T {
   if (!PROVIDER_METADATA_KEYS.some((key) => key in value)) return value;
-  const copy: Record<string, unknown> = { ...value };
+  const copy = { ...value } as Record<string, unknown>;
   for (const key of PROVIDER_METADATA_KEYS) delete copy[key];
   return copy as T;
 }
