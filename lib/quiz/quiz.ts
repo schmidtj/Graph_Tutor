@@ -1,39 +1,208 @@
-import type { PublicQuiz, QuizAnswer, QuizGrade, QuizInput, SessionId } from "@/lib/domain";
+import { eq } from "drizzle-orm";
+import { nanoid } from "nanoid";
+import { getDb } from "@/lib/db/client";
+import { conceptState, quizAttempts, quizzes } from "@/lib/db/schema";
+import type {
+  ConceptId,
+  PublicQuiz,
+  QuizAnswer,
+  QuizGrade,
+  QuizInput,
+  QuizOutcome,
+  SessionId,
+} from "@/lib/domain";
+import { deriveStatus, QuizInput as QuizInputSchema } from "@/lib/domain";
+import { kg } from "@/lib/kg/graph";
+import { applyEvidence } from "@/lib/mastery/bkt";
+import { ensureCard, hasCard, retrievability, reviewCard } from "@/lib/srs/srs";
 
-/**
- * Resolves the quiz's concepts in the graph, shuffles options, and persists the full input
- * under `quizId`. Idempotent per quizId, so a retried stream does not duplicate or reshuffle.
- */
+export class QuizNotFoundError extends Error {
+  constructor(quizId: string) {
+    super(`Quiz ${quizId} not found`);
+    this.name = "QuizNotFoundError";
+  }
+}
+
+export class InvalidQuizError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidQuizError";
+  }
+}
+
+function correctValuesOf(correctAnswer: string | string[]): string[] {
+  return typeof correctAnswer === "string" ? [correctAnswer] : [...correctAnswer];
+}
+
+function sameSet(left: string[], right: string[]): boolean {
+  const a = new Set(left);
+  const b = new Set(right);
+  if (a.size !== b.size || a.size !== left.length || b.size !== right.length) return false;
+  for (const value of a) if (!b.has(value)) return false;
+  return true;
+}
+
+function assertAnswersExist(input: QuizInput): string[] {
+  const values = new Set(input.options.map((option) => option.value));
+  if (values.size !== input.options.length) throw new InvalidQuizError("option values must be unique");
+  const correct = correctValuesOf(input.correctAnswer);
+  if (correct.length === 0) throw new InvalidQuizError("correctAnswer is empty");
+  if (new Set(correct).size !== correct.length) throw new InvalidQuizError("correctAnswer values must be unique");
+  for (const value of correct) {
+    if (!values.has(value)) throw new InvalidQuizError(`correctAnswer ${value} is not an option`);
+  }
+  if (!input.multiSelect && correct.length !== 1) {
+    throw new InvalidQuizError("single-select correctAnswer must be one value");
+  }
+  return correct;
+}
+
+function toPublic(quizId: string, input: QuizInput, displayOptions: PublicQuiz["options"]): PublicQuiz {
+  const quiz: PublicQuiz = {
+    quizId,
+    question: input.question,
+    options: displayOptions,
+    multiSelect: input.multiSelect,
+  };
+  if (input.details) quiz.details = input.details;
+  return quiz;
+}
+
+function shuffleOptions(options: PublicQuiz["options"]): PublicQuiz["options"] {
+  const next = [...options];
+  for (let index = next.length - 1; index > 0; index -= 1) {
+    const swap = Math.floor(Math.random() * (index + 1));
+    const current = next[index]!;
+    next[index] = next[swap]!;
+    next[swap] = current;
+  }
+  return next;
+}
+
+function outcomeFor(answer: QuizAnswer, correct: string[]): QuizOutcome {
+  if (answer.dontKnow) return { kind: "dont_know" };
+  if (sameSet(answer.selected, correct)) return { kind: "correct" };
+  return { kind: "wrong", chosen: [...answer.selected] };
+}
+
 export async function createQuiz(
   quizId: string,
-  input: QuizInput,
+  rawInput: QuizInput,
   sessionId: SessionId | null,
 ): Promise<PublicQuiz> {
-  void quizId;
-  void input;
-  void sessionId;
-  throw new Error("not implemented");
+  const existing = getDb().select().from(quizzes).where(eq(quizzes.id, quizId)).get();
+  if (existing) return toPublic(existing.id, existing.input, existing.displayOptions);
+
+  const input = QuizInputSchema.parse(rawInput);
+  assertAnswersExist(input);
+  const concepts = await kg.resolveConcepts(input.concepts);
+  const displayOptions = input.shuffle === false ? input.options : shuffleOptions(input.options);
+  getDb()
+    .insert(quizzes)
+    .values({
+      id: quizId,
+      sessionId,
+      input,
+      displayOptions,
+      conceptIds: concepts.map((concept) => concept.id),
+      createdAt: Date.now(),
+    })
+    .run();
+  return toPublic(quizId, input, displayOptions);
 }
 
-/** The stored public view of a quiz, or null if unknown. */
 export function getPublicQuiz(quizId: string): PublicQuiz | null {
-  void quizId;
-  throw new Error("not implemented");
+  const row = getDb().select().from(quizzes).where(eq(quizzes.id, quizId)).get();
+  if (!row) return null;
+  return toPublic(row.id, row.input, row.displayOptions);
 }
 
-/** The stored grade if this quiz was already answered, or null. */
 export function getGrade(quizId: string): QuizGrade | null {
-  void quizId;
-  throw new Error("not implemented");
+  const attempt = getDb().select().from(quizAttempts).where(eq(quizAttempts.quizId, quizId)).get();
+  const quiz = getDb().select().from(quizzes).where(eq(quizzes.id, quizId)).get();
+  if (!attempt || !quiz) return null;
+  return {
+    quizId,
+    outcome: attempt.outcome,
+    correctValues: correctValuesOf(quiz.input.correctAnswer),
+    explanation: quiz.input.explanation,
+  };
 }
 
-/**
- * Grades against the stored answer, records the attempt, updates mastery, records a
- * misconception on a confident wrong answer, and creates or reviews the concept's SRS card.
- * Idempotent per quizId: a second call returns the first grade.
- */
+function upsertMastery(id: ConceptId, mastery: number, evidenceCount: number, lastEvidenceAt: number | null): void {
+  getDb()
+    .insert(conceptState)
+    .values({ conceptId: id, mastery, evidenceCount, lastEvidenceAt })
+    .onConflictDoUpdate({
+      target: conceptState.conceptId,
+      set: { mastery, evidenceCount, lastEvidenceAt },
+    })
+    .run();
+}
+
 export async function gradeQuiz(answer: QuizAnswer, sessionId: SessionId | null): Promise<QuizGrade> {
-  void answer;
-  void sessionId;
-  throw new Error("not implemented");
+  const existing = getGrade(answer.quizId);
+  if (existing) return existing;
+
+  const quiz = getDb().select().from(quizzes).where(eq(quizzes.id, answer.quizId)).get();
+  if (!quiz) throw new QuizNotFoundError(answer.quizId);
+  const correct = assertAnswersExist(quiz.input);
+  const optionValues = new Set(quiz.input.options.map((option) => option.value));
+  if (!answer.dontKnow) {
+    for (const value of answer.selected) {
+      if (!optionValues.has(value)) throw new InvalidQuizError(`selected ${value} is not an option`);
+    }
+  }
+
+  const outcome = outcomeFor(answer, correct);
+  const conceptIds = quiz.conceptIds.map((id) => id as ConceptId);
+  const hadCard = new Map(conceptIds.map((id) => [id, hasCard(id)]));
+  for (const id of conceptIds) {
+    if (hadCard.get(id)) await reviewCard(id, outcome, answer.confidence);
+  }
+
+  for (const id of conceptIds) {
+    const row = getDb().select().from(conceptState).where(eq(conceptState.conceptId, id)).get();
+    const before = {
+      conceptId: id,
+      mastery: row?.mastery ?? 0,
+      evidenceCount: row?.evidenceCount ?? 0,
+      lastEvidenceAt: row?.lastEvidenceAt ?? null,
+      retrievability: retrievability(id, Date.now()),
+    };
+    const next = applyEvidence(before, {
+      correct: outcome.kind === "correct",
+      dontKnow: outcome.kind === "dont_know",
+      optionCount: quiz.input.options.length,
+      confidence: answer.confidence,
+    });
+    upsertMastery(id, next.mastery, next.evidenceCount, next.lastEvidenceAt);
+    if (!hadCard.get(id) && deriveStatus(next) === "solid") ensureCard(id);
+  }
+
+  if (outcome.kind === "wrong" && answer.confidence === "sure") {
+    const selected = new Set(answer.selected);
+    const labels = quiz.displayOptions.filter((option) => selected.has(option.value)).map((option) => option.label);
+    const description = `Confident wrong answer on "${quiz.input.question}": ${labels.join(", ")}`;
+    for (const id of conceptIds) await kg.recordMisconception(id, description);
+  }
+
+  getDb()
+    .insert(quizAttempts)
+    .values({
+      id: nanoid(),
+      quizId: answer.quizId,
+      sessionId,
+      conceptIds: quiz.conceptIds,
+      outcome,
+      optionCount: quiz.input.options.length,
+      confidence: answer.confidence,
+      note: answer.note,
+      createdAt: Date.now(),
+    })
+    .run();
+
+  const grade = getGrade(answer.quizId);
+  if (!grade) throw new Error(`grade for ${answer.quizId} was not stored`);
+  return grade;
 }
