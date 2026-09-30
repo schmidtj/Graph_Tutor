@@ -47,7 +47,7 @@ export function ReviewLoop() {
     if (step.name !== "answered") return;
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (e.key !== "Enter" || e.repeat || t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.tagName === "BUTTON") return;
+      if (e.key !== "Enter" || e.repeat || t.tagName === "TEXTAREA" || t.tagName === "INPUT" || (t.tagName === "BUTTON" && !t.hasAttribute("data-review-next"))) return;
       e.preventDefault();
       next();
     };
@@ -55,7 +55,8 @@ export function ReviewLoop() {
     return () => window.removeEventListener("keydown", onKey);
   }, [step.name, next]);
 
-  const dueCount = step.name === "asking" || step.name === "answered" ? step.due.dueCount : step.name === "done" ? 0 : null;
+  const dueCount =
+    step.name === "asking" ? step.due.dueCount : step.name === "answered" ? Math.max(0, step.due.dueCount - 1) : step.name === "done" ? 0 : null;
 
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-6">
@@ -105,7 +106,7 @@ export function ReviewLoop() {
           {step.name === "answered" ? (
             <div className="flex animate-in items-center justify-end gap-3 fade-in-0">
               <span className="text-xs text-muted-foreground">Press Enter to continue</span>
-              <Button onClick={next} autoFocus>
+              <Button onClick={next} autoFocus data-review-next>
                 Next
                 <ArrowRightIcon />
               </Button>
