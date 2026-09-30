@@ -125,6 +125,38 @@ describe("redactQuizChunks", () => {
     ]);
   });
 
+  it("drops reasoning, where the model drafts the answer key", async () => {
+    const out = await run([
+      { type: "reasoning-start", id: "r1" },
+      { type: "reasoning-delta", id: "r1", delta: "correctAnswer: SECRET-VALUE-123" },
+      { type: "reasoning-end", id: "r1", providerMetadata: { openrouter: { reasoning_details: "SECRET-EXPL" } } },
+      { type: "reasoning-file", url: "data:text/plain,SECRET-EXPL", mediaType: "text/plain" },
+      { type: "text-start", id: "t1" },
+    ]);
+    expect(out).toEqual([{ type: "text-start", id: "t1" }]);
+  });
+
+  it("strips provider metadata, which carries the reasoning text, from every chunk", async () => {
+    const metadata = { openrouter: { reasoning_details: [{ text: "correctAnswer: SECRET-VALUE-123" }] } };
+    const out = await run([
+      { type: "text-start", id: "t1", providerMetadata: metadata },
+      {
+        type: "tool-input-available",
+        toolCallId: "a1",
+        toolName: "ask_user_question",
+        input: { question: "How deep?" },
+        providerMetadata: metadata,
+      },
+      { type: "tool-output-available", toolCallId: "r1", output: { brief: "b" }, providerMetadata: metadata },
+    ]);
+    expect(JSON.stringify(out)).not.toContain("SECRET-VALUE-123");
+    expect(out).toEqual([
+      { type: "text-start", id: "t1" },
+      { type: "tool-input-available", toolCallId: "a1", toolName: "ask_user_question", input: { question: "How deep?" } },
+      { type: "tool-output-available", toolCallId: "r1", output: { brief: "b" } },
+    ]);
+  });
+
   it("passes other tools' input chunks through unchanged", async () => {
     const chunk: UIMessageChunk = {
       type: "tool-input-available",
@@ -150,8 +182,15 @@ describe("redactMessages", () => {
         id: "a1",
         role: "assistant",
         parts: [
-          { type: "text", text: "Check:", state: "done" },
-          { type: "tool-quiz", toolCallId: "q1", state: "input-available", input: quizInput },
+          { type: "reasoning", text: "correctAnswer: SECRET-VALUE-123", state: "done" },
+          { type: "text", text: "Check:", state: "done", providerMetadata: { openrouter: { note: "SECRET-EXPL" } } },
+          {
+            type: "tool-quiz",
+            toolCallId: "q1",
+            state: "input-available",
+            input: quizInput,
+            callProviderMetadata: { openrouter: { reasoning_details: "correctAnswer: SECRET-VALUE-123" } },
+          },
           {
             type: "tool-research",
             toolCallId: "r1",
@@ -167,13 +206,15 @@ describe("redactMessages", () => {
 
     expect(JSON.stringify(redacted)).not.toContain("SECRET-VALUE-123");
     expect(JSON.stringify(redacted)).not.toContain("SECRET-EXPL");
+    expect(redacted[1].parts.map((part) => part.type)).toEqual(["text", "tool-quiz", "tool-research"]);
+    expect(redacted[1].parts[0]).toEqual({ type: "text", text: "Check:", state: "done" });
     expect(redacted[1].parts[1]).toEqual({
       type: "tool-quiz",
       toolCallId: "q1",
       state: "input-available",
       input: { quizId: "q1", question: quizInput.question, options: quizInput.options, multiSelect: false },
     });
-    expect(redacted[1].parts[2]).toEqual(stored[1].parts[2]);
+    expect(redacted[1].parts[2]).toEqual(stored[1].parts[3]);
     expect(JSON.stringify(stored)).toContain("SECRET-VALUE-123");
   });
 });

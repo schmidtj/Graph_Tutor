@@ -16,6 +16,8 @@ const MAX_TURNS = Number(process.env.SMOKE_MAX_TURNS ?? 60);
 
 type ToolPart = Extract<UIMessage["parts"][number], { toolCallId: string }>;
 
+let browserBytes = "";
+
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`ASSERTION FAILED: ${message}`);
 }
@@ -47,8 +49,10 @@ function parseSse(raw: string): UIMessageChunk[] {
 
 function assertAnswersSecret(raw: string, chunks: UIMessageChunk[]) {
   assert(!raw.includes('"correctAnswer"'), "no correctAnswer key appears anywhere in the raw stream bytes");
+  assert(!/ProviderMetadata|providerMetadata/.test(raw), "no provider metadata is streamed");
   const quizCalls = new Set<string>();
   for (const chunk of chunks) {
+    assert(!chunk.type.startsWith("reasoning"), `reasoning chunks are not streamed (got ${chunk.type})`);
     if ((chunk.type === "tool-input-start" || chunk.type === "tool-input-available" || chunk.type === "tool-input-error") && chunk.toolName === "quiz") {
       quizCalls.add(chunk.toolCallId);
     }
@@ -71,6 +75,7 @@ async function streamTurn(sessionId: string, message: UIMessage): Promise<UIMess
   });
   assert(response.ok, `POST /api/chat returned ${response.status}: ${await response.clone().text()}`);
   const raw = await response.text();
+  browserBytes += raw;
   const chunks = parseSse(raw);
   assertAnswersSecret(raw, chunks);
 
@@ -118,6 +123,8 @@ async function answer(sessionId: string, part: ToolPart): Promise<unknown> {
         }),
       });
       log(`answered quiz "${quiz.question}" with "${quiz.options[0].label}": ${grade.outcome.kind}`);
+      const explanation = JSON.stringify(grade.explanation).slice(1, -1);
+      assert(!browserBytes.includes(explanation), `the explanation of quiz ${quiz.quizId} never reached the browser before grading`);
       return { ...grade, confidence: "sure", note: null };
     }
     case "ask_user_question": {
@@ -136,8 +143,10 @@ async function answer(sessionId: string, part: ToolPart): Promise<unknown> {
 async function assertPayloadSecret(sessionId: string): Promise<SessionPayload> {
   const response = await fetch(`${BASE}/api/sessions/${sessionId}`);
   const raw = await response.text();
+  browserBytes += raw;
   assert(response.ok, `GET /api/sessions/${sessionId} returned ${response.status}`);
   assert(!raw.includes('"correctAnswer"'), "the session payload never contains a correctAnswer key");
+  assert(!/ProviderMetadata|providerMetadata|"reasoning"/.test(raw), "the session payload has no reasoning or provider metadata");
   return JSON.parse(raw) as SessionPayload;
 }
 

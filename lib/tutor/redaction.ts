@@ -9,13 +9,19 @@ const HIDDEN_QUIZ_ERROR = "The quiz could not be shown.";
  * Runs on the UI message stream after persistence and before the browser. Quiz input
  * deltas are dropped, and each complete quiz input is replaced by its PublicQuiz.
  * Only whitelisted fields are forwarded, so provider metadata and SDK error text
- * (which can echo the raw tool arguments) never leave the server.
+ * (which can echo the raw tool arguments) never leave the server. Reasoning and all
+ * provider metadata are dropped because the model drafts the answer key in its reasoning.
  */
 export function redactQuizChunks(sessionId: SessionId): TransformStream<UIMessageChunk, UIMessageChunk> {
   const quizCalls = new Set<string>();
   return new TransformStream({
     async transform(chunk, controller) {
       switch (chunk.type) {
+        case "reasoning-start":
+        case "reasoning-delta":
+        case "reasoning-end":
+        case "reasoning-file":
+          return;
         case "tool-input-start":
           if (chunk.toolName !== QUIZ) break;
           quizCalls.add(chunk.toolCallId);
@@ -50,9 +56,19 @@ export function redactQuizChunks(sessionId: SessionId): TransformStream<UIMessag
           controller.enqueue({ type: "tool-output-error", toolCallId: chunk.toolCallId, errorText: HIDDEN_QUIZ_ERROR });
           return;
       }
-      controller.enqueue(chunk);
+      controller.enqueue(withoutProviderMetadata(chunk));
     },
   });
+}
+
+const PROVIDER_METADATA_KEYS = ["providerMetadata", "callProviderMetadata", "resultProviderMetadata"];
+
+/** Providers such as OpenRouter attach the reasoning text to provider metadata on text and tool chunks. */
+function withoutProviderMetadata<T extends object>(value: T): T {
+  if (!PROVIDER_METADATA_KEYS.some((key) => key in value)) return value;
+  const copy: Record<string, unknown> = { ...value };
+  for (const key of PROVIDER_METADATA_KEYS) delete copy[key];
+  return copy as T;
 }
 
 function hiddenInputError(toolCallId: string, dynamic?: boolean): UIMessageChunk {
@@ -66,13 +82,17 @@ function hiddenInputError(toolCallId: string, dynamic?: boolean): UIMessageChunk
   };
 }
 
-/** The browser view of stored messages: every quiz input becomes its stored PublicQuiz. */
+/**
+ * The browser view of stored messages: reasoning and provider metadata are removed,
+ * and every quiz input becomes its stored PublicQuiz.
+ */
 export function redactMessages(messages: UIMessage[]): UIMessage[] {
   return messages.map((message) => {
     if (message.role !== "assistant") return message;
     return {
       ...message,
-      parts: message.parts.map((part) => {
+      parts: message.parts.filter((part) => !isReasoning(part)).map((stored) => {
+        const part = withoutProviderMetadata(stored);
         if (!isToolUIPart(part) || getToolName(part) !== QUIZ) return part;
         const redacted = { ...part, input: getPublicQuiz(part.toolCallId) };
         if (redacted.state === "output-error") redacted.errorText = HIDDEN_QUIZ_ERROR;
@@ -81,4 +101,8 @@ export function redactMessages(messages: UIMessage[]): UIMessage[] {
       }),
     };
   });
+}
+
+function isReasoning(part: UIMessage["parts"][number]): boolean {
+  return part.type === "reasoning" || part.type === "reasoning-file";
 }
