@@ -11,7 +11,6 @@ import { cn } from "@/lib/utils";
 
 const remarkPlugins = [remarkGfm, remarkMath];
 
-// rehype-katex bundles its own older KaTeX, whose markup doesn't match the stylesheet the layout loads.
 function renderMath(tex: string, displayMode: boolean): { __html: string } {
   return { __html: katex.renderToString(tex, { displayMode, throwOnError: false, strict: "ignore", errorColor: "currentColor" }) };
 }
