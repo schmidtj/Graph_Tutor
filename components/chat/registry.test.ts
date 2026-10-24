@@ -23,7 +23,7 @@ function text(html: string): string {
 
 describe("chat item registry", () => {
   it("has a fixture for every item kind", () => {
-    const kinds: ChatItem["kind"][] = ["user_text", "assistant_text", "quiz", "question", "plan", "research", "visual", "phase_change", "node_event"];
+    const kinds: ChatItem["kind"][] = ["user_text", "assistant_text", "quiz", "question", "plan", "research", "visual", "widget", "phase_change", "node_event"];
     expect([...new Set(fixtureItems.map((i) => i.kind))].sort()).toEqual([...kinds].sort());
   });
 

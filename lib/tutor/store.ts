@@ -60,6 +60,20 @@ export function loadMessages(sessionId: SessionId): UIMessage[] {
     .map((row) => row.message);
 }
 
+/** Turns outlive the request that started them, so this is per process, shared across route bundles. */
+const globalForTurns = globalThis as typeof globalThis & { __runningTurns?: Set<SessionId> };
+const runningTurns = (globalForTurns.__runningTurns ??= new Set());
+
+export function trackTurn(sessionId: SessionId, turn: Promise<unknown>): void {
+  runningTurns.add(sessionId);
+  const done = () => void runningTurns.delete(sessionId);
+  void turn.then(done, done);
+}
+
+export function isTurnRunning(sessionId: SessionId): boolean {
+  return runningTurns.has(sessionId);
+}
+
 export function saveMessages(sessionId: SessionId, list: UIMessage[]): void {
   const db = getDb();
   db.transaction((tx) => {

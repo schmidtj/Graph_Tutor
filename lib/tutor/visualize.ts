@@ -46,7 +46,7 @@ const INSPECTOR = `You check a rendered teaching diagram against the brief it wa
 - Does it show anything the brief did not ask for?
 Set ok to true only if the picture is correct and clean. Otherwise list each concrete problem and how to fix it.`;
 
-const Verdict = z.object({ ok: z.boolean(), problems: z.array(z.string()) });
+export const Verdict = z.object({ ok: z.boolean(), problems: z.array(z.string()) });
 
 export type VisualResult = { url: string } | { failed: true };
 

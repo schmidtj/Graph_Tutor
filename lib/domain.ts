@@ -117,6 +117,7 @@ export const TOOL_NAMES = [
   "set_current_node",
   "complete_node",
   "visualize",
+  "animate",
   "finish_session",
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
@@ -124,7 +125,7 @@ export type ToolName = (typeof TOOL_NAMES)[number];
 export const TOOLS_BY_PHASE: Record<Phase, readonly ToolName[]> = {
   probe: ["quiz", "ask_user_question", "get_learner_context", "research", "finish_probe"],
   plan: ["ask_user_question", "get_learner_context", "research", "present_plan"],
-  teach: ["quiz", "ask_user_question", "research", "visualize", "set_current_node", "complete_node", "finish_session"],
+  teach: ["quiz", "ask_user_question", "research", "visualize", "animate", "set_current_node", "complete_node", "finish_session"],
   done: [],
 };
 

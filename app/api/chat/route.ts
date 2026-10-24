@@ -17,7 +17,7 @@ import { mergeIncomingMessage, type ClientToolOutput } from "@/lib/tutor/merge";
 import { activeToolsFor, nextPhase } from "@/lib/tutor/phases";
 import { draftPlanChunks } from "@/lib/tutor/plan";
 import { redactQuizChunks, settleQuizChunks } from "@/lib/tutor/redaction";
-import { getSession, loadMessages, saveMessages, updateSession, type SessionRecord } from "@/lib/tutor/store";
+import { getSession, loadMessages, saveMessages, trackTurn, updateSession, type SessionRecord } from "@/lib/tutor/store";
 import { buildSystemPrompt } from "@/lib/tutor/systemPrompt";
 import { tutorTools } from "@/lib/tutor/tools";
 
@@ -116,6 +116,6 @@ export async function POST(request: Request) {
 
   const [browser, server] = stream.pipeThrough(redactQuizChunks(sessionId)).tee();
   // Draining a server-side branch keeps the turn running, and onEnd persisting, after the browser disconnects.
-  void server.pipeTo(new WritableStream()).catch(() => {});
+  trackTurn(sessionId, server.pipeTo(new WritableStream()));
   return createUIMessageStreamResponse({ stream: browser });
 }

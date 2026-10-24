@@ -14,14 +14,24 @@ import {
 
 type Loaded = SessionState & { goal: string };
 
+const RESUME_POLL_MS = 2000;
+
 async function errorOf(response: Response): Promise<string> {
   const body = (await response.json().catch(() => null)) as { error?: string } | null;
   return body?.error ?? `${response.status} ${response.statusText}`;
 }
 
+async function fetchSession(sessionId: SessionId): Promise<SessionPayload> {
+  const response = await fetch(`/api/sessions/${sessionId}`);
+  if (!response.ok) throw new Error(await errorOf(response));
+  return (await response.json()) as SessionPayload;
+}
+
 export function useTutorSession(sessionId: SessionId): TutorSession {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  /** The page was opened while a turn it didn't start is still running server-side. */
+  const [resuming, setResuming] = useState(false);
   const loadedFor = useRef<SessionId | null>(null);
 
   const transport = useMemo(
@@ -39,21 +49,33 @@ export function useTutorSession(sessionId: SessionId): TutorSession {
     sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls,
   });
 
+  const apply = useCallback(
+    (payload: SessionPayload) => {
+      setMessages(payload.messages);
+      setLoaded({ goal: payload.goal, phase: payload.phase, plan: payload.plan });
+      setResuming(payload.turnRunning);
+    },
+    [setMessages],
+  );
+
   useEffect(() => {
     if (loadedFor.current === sessionId) return;
     loadedFor.current = sessionId;
-    fetch(`/api/sessions/${sessionId}`)
-      .then(async (response) => {
-        if (!response.ok) throw new Error(await errorOf(response));
-        return (await response.json()) as SessionPayload;
-      })
+    fetchSession(sessionId)
       .then((payload) => {
-        setMessages(payload.messages);
-        setLoaded({ goal: payload.goal, phase: payload.phase, plan: payload.plan });
-        if (payload.messages.length === 0) void sendMessage({ text: payload.goal });
+        apply(payload);
+        if (payload.messages.length === 0 && !payload.turnRunning) void sendMessage({ text: payload.goal });
       })
       .catch((cause: unknown) => setLoadError(cause instanceof Error ? cause.message : String(cause)));
-  }, [sessionId, setMessages, sendMessage]);
+  }, [sessionId, apply, sendMessage]);
+
+  useEffect(() => {
+    if (!resuming) return;
+    const id = window.setInterval(() => {
+      fetchSession(sessionId).then((payload) => !payload.turnRunning && apply(payload), () => {});
+    }, RESUME_POLL_MS);
+    return () => window.clearInterval(id);
+  }, [resuming, sessionId, apply]);
 
   const items = useMemo(() => toChatItems(messages), [messages]);
   const { phase, plan } = useMemo(
@@ -100,7 +122,7 @@ export function useTutorSession(sessionId: SessionId): TutorSession {
       ? "error"
       : !loaded
         ? "loading"
-        : status === "submitted" || status === "streaming"
+        : resuming || status === "submitted" || status === "streaming"
           ? "streaming"
           : "ready";
 
