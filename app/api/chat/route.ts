@@ -17,7 +17,7 @@ import { mergeIncomingMessage, type ClientToolOutput } from "@/lib/tutor/merge";
 import { activeToolsFor, nextPhase } from "@/lib/tutor/phases";
 import { draftPlanChunks } from "@/lib/tutor/plan";
 import { redactQuizChunks, settleQuizChunks } from "@/lib/tutor/redaction";
-import { getSession, loadMessages, saveMessages, trackTurn, updateSession, type SessionRecord } from "@/lib/tutor/store";
+import { getSession, isCurrentTurn, loadMessages, saveMessages, trackTurn, updateSession, type SessionRecord } from "@/lib/tutor/store";
 import { buildSystemPrompt } from "@/lib/tutor/systemPrompt";
 import { tutorTools } from "@/lib/tutor/tools";
 
@@ -74,48 +74,57 @@ export async function POST(request: Request) {
   } catch (error) {
     return Response.json({ error: errorText(error) }, { status: 409 });
   }
-  saveMessages(sessionId, merged.messages);
 
-  const settings = getSettings();
-  const learnerContext = await kg.learnerContext(session.goal);
-  const instructionsFor = (s: SessionRecord) =>
-    buildSystemPrompt({
-      goal: s.goal,
-      phase: s.phase,
-      plan: s.plan,
-      learnerContext,
-      learningPhilosophy: settings.learningPhilosophy,
+  let endTurn: () => void = () => {};
+  const generation = trackTurn(sessionId, new Promise<void>((resolve) => (endTurn = resolve)));
+  let drain: Promise<unknown> | undefined;
+  try {
+    saveMessages(sessionId, merged.messages);
+    const settings = getSettings();
+    const learnerContext = await kg.learnerContext(session.goal);
+    const instructionsFor = (s: SessionRecord) =>
+      buildSystemPrompt({
+        goal: s.goal,
+        phase: s.phase,
+        plan: s.plan,
+        learnerContext,
+        learningPhilosophy: settings.learningPhilosophy,
+      });
+    const tools = tutorTools(sessionId);
+
+    const result = streamText({
+      model: modelFor("tutor"),
+      instructions: instructionsFor(session),
+      messages: await convertToModelMessages(merged.messages, { ignoreIncompleteToolCalls: true }),
+      tools,
+      activeTools: activeToolsFor(session.phase),
+      prepareStep: () => {
+        const current = getSession(sessionId) ?? session;
+        return { activeTools: activeToolsFor(current.phase), instructions: instructionsFor(current) };
+      },
+      stopWhen: isStepCount(20),
     });
-  const tools = tutorTools(sessionId);
 
-  const result = streamText({
-    model: modelFor("tutor"),
-    instructions: instructionsFor(session),
-    messages: await convertToModelMessages(merged.messages, { ignoreIncompleteToolCalls: true }),
-    tools,
-    activeTools: activeToolsFor(session.phase),
-    prepareStep: () => {
-      const current = getSession(sessionId) ?? session;
-      return { activeTools: activeToolsFor(current.phase), instructions: instructionsFor(current) };
-    },
-    stopWhen: isStepCount(20),
-  });
+    const stream = createUIMessageStream({
+      originalMessages: merged.messages,
+      onError: errorText,
+      execute: ({ writer }) => {
+        writer.merge(
+          toUIMessageStream({ stream: result.stream, tools, onError: errorText })
+            .pipeThrough(draftPlanChunks(sessionId))
+            .pipeThrough(settleQuizChunks(sessionId)),
+        );
+      },
+      onEnd: ({ messages }) => {
+        if (isCurrentTurn(sessionId, generation)) saveMessages(sessionId, messages);
+      },
+    });
 
-  const stream = createUIMessageStream({
-    originalMessages: merged.messages,
-    onError: errorText,
-    execute: ({ writer }) => {
-      writer.merge(
-        toUIMessageStream({ stream: result.stream, tools, onError: errorText })
-          .pipeThrough(draftPlanChunks(sessionId))
-          .pipeThrough(settleQuizChunks(sessionId)),
-      );
-    },
-    onEnd: ({ messages }) => saveMessages(sessionId, messages),
-  });
-
-  const [browser, server] = stream.pipeThrough(redactQuizChunks(sessionId)).tee();
-  // Draining a server-side branch keeps the turn running, and onEnd persisting, after the browser disconnects.
-  trackTurn(sessionId, server.pipeTo(new WritableStream()));
-  return createUIMessageStreamResponse({ stream: browser });
+    const [browser, server] = stream.pipeThrough(redactQuizChunks(sessionId)).tee();
+    // Draining a server-side branch keeps the turn running, and onEnd persisting, after the browser disconnects.
+    drain = server.pipeTo(new WritableStream());
+    return createUIMessageStreamResponse({ stream: browser });
+  } finally {
+    void (drain ?? Promise.resolve()).then(endTurn, endTurn);
+  }
 }

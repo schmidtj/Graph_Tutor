@@ -69,4 +69,10 @@ viz.animate((t) => { ctx.clearRect(0, 0, 640, 400); ctx.beginPath(); ctx.arc(100
     expect(frames).toEqual([]);
     expect(errors[0]).toMatch(/did not finish loading/);
   }, 20000);
+
+  it("reports a page that hangs after load instead of throwing", async () => {
+    const code = `addEventListener("load", () => setTimeout(() => { while (true) {} }, 0));`;
+    const { errors } = await captureWidget(widgetDocument(code, "test"));
+    expect(errors[0]).toMatch(/hung after loading/);
+  }, 20000);
 });
