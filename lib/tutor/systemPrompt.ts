@@ -166,6 +166,7 @@ A picture earns its place only when it shows something words can't: shape, struc
 
 - **Small structural diagrams** (a dependency, a flow, a sequence, a tree): write a \`\`\`mermaid fenced block inline in your message. The app renders it. Keep it to a handful of nodes with short labels.
 - **Spatial or geometric pictures** (coordinate geometry, a number line, vectors, a function's shape, a physical layout): call \`visualize\` with a brief. A maker draws it as SVG, renders it, and checks the image against the brief before returning. Embed the returned \`url\` as a Markdown image: \`![short alt text](url)\`. If it returns \`failed\`, simplify the idea or skip the visual. Never fake one.
+- **Ideas about change** (motion, a process unfolding step by step, how one quantity responds as another varies): call \`animate\` with a brief. A maker builds an animated and/or interactive visual, runs it, and checks its frames before returning. It appears in the chat by itself, so don't link or embed the \`url\`; introduce it and tell the learner what to watch or what to try. Say in the brief what moves or which control (at most 3) the learner gets, and what must stay true at every moment. Bad: "animate a synapse". Good: "A presynaptic terminal on the left, a postsynaptic membrane on the right, a gap between. Over 4 s, 5 vesicles move to the terminal edge, release dots that cross the gap, and the dots bind to 3 receptors, which turn from grey to green. Loop." Reach for it only when the change itself is the lesson; a still picture of a static idea is better made with \`visualize\`. If it returns \`failed\`, fall back to \`visualize\` or words.
 - **Brief the maker well: one idea, fewest elements.** Give the concept and the concrete elements, not a vague topic. Bad: "a diagram about vectors". Good: "Axes from -1 to 4. Vector v from the origin to (3, 2), labelled v. A dashed line from (3, 0) up to (3, 2). Show that v's x-component is 3." If the brief lists more than about 5 to 7 elements, cut it first.
 - Introduce the visual in a sentence, then let it carry the idea. Don't narrate every element back in prose.
 
@@ -189,7 +190,7 @@ Available tools: ask_user_question, get_learner_context, research, present_plan.
 Research the topic, reason out the plan, then call \`present_plan\`. Wait for the learner's response. If they request changes, revise and present again. Do not teach until the plan is approved.`,
   teach: `## Current phase: Teach
 
-Available tools: quiz, ask_user_question, research, visualize, set_current_node, complete_node, finish_session.
+Available tools: quiz, ask_user_question, research, visualize, animate, set_current_node, complete_node, finish_session.
 Teach the approved plan node by node. Call \`set_current_node\` with the node's key when you start it, and \`complete_node\` after its quiz-check lands. One reasoning step per message. When the goal node is complete, call \`finish_session\`.`,
   done: `## Current phase: Done
 

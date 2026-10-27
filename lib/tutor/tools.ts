@@ -15,6 +15,7 @@ import { research } from "@/lib/tutor/research";
 import { getSession, updateSession, type SessionRecord } from "@/lib/tutor/store";
 import { summarizeLearnerContext } from "@/lib/tutor/systemPrompt";
 import { visualize } from "@/lib/tutor/visualize";
+import { buildWidget } from "@/lib/tutor/widget";
 
 export type PhaseOutput = { phase: "plan" | "done" };
 export type NodeOutput = { nodeKey: string; label: string; event: "current" | "done"; plan: LessonPlan };
@@ -126,6 +127,20 @@ export function tutorTools(sessionId: SessionId) {
       execute: async ({ brief }) => {
         sessionIn(sessionId, "visualize");
         return visualize(brief);
+      },
+    }),
+    animate: tool({
+      description:
+        "Get a verified animated and/or interactive visual for an idea that is about change: motion, a process unfolding, or how one quantity responds to another. A maker writes it as JavaScript, a headless browser runs it, and a vision model checks its frames against the brief. It appears in the chat on its own. Returns {url} or {failed: true}.",
+      inputSchema: z.object({
+        brief: z
+          .string()
+          .min(1)
+          .describe("One idea: what is drawn, what moves or which controls the learner gets, and what must stay true in every frame."),
+      }),
+      execute: async ({ brief }) => {
+        sessionIn(sessionId, "animate");
+        return buildWidget(brief);
       },
     }),
   } satisfies Record<ToolName, unknown>;

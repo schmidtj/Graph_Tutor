@@ -6,6 +6,7 @@ import { PlanCard } from "@/components/chat/PlanCard";
 import { QuestionCard } from "@/components/chat/QuestionCard";
 import { ResearchCard } from "@/components/chat/ResearchCard";
 import { VisualCard } from "@/components/chat/VisualCard";
+import { WidgetCard } from "@/components/chat/WidgetCard";
 import { Markdown } from "@/components/Markdown";
 import { QuizCard } from "@/components/QuizCard";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -42,6 +43,7 @@ export const CHAT_RENDERERS: { [K in Kind]: ComponentType<ItemRendererProps<K>> 
   plan: ({ item, actions }) => <PlanCard plan={item.plan} result={item.result} onRespond={(r) => actions.respondToPlan(item.id, r)} />,
   research: ({ item }) => <ResearchCard query={item.query} brief={item.brief} />,
   visual: ({ item }) => <VisualCard brief={item.brief} url={item.url} failed={item.failed} />,
+  widget: ({ item }) => <WidgetCard brief={item.brief} url={item.url} failed={item.failed} />,
   phase_change: ({ item }) => <PhaseDivider phase={item.phase} />,
   node_event: ({ item }) => <NodeEventDivider label={item.label} event={item.event} />,
 };

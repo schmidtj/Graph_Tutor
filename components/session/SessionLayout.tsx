@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { DownloadIcon, Loader2Icon, PanelRightIcon } from "lucide-react";
+import Link from "next/link";
+import { CheckCircle2Icon, DownloadIcon, Loader2Icon, PanelRightIcon } from "lucide-react";
 import { toast } from "sonner";
 import { ChatColumn } from "@/components/session/ChatColumn";
 import { Composer } from "@/components/session/Composer";
@@ -13,6 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { TutorSession } from "@/lib/api-types";
 import type { GraphView, SessionId } from "@/lib/domain";
 import { getJson } from "@/lib/ui/api";
+import { PHASE_COPY } from "@/lib/ui/phases";
 import { graphRefreshKey, slugify } from "@/lib/ui/session";
 
 const fetchSubgraph: LoadSubgraph = (ids) => getJson<GraphView>(`/api/graph?ids=${ids.map(encodeURIComponent).join(",")}&hops=1`);
@@ -39,6 +41,25 @@ function ExportButton({ sessionId, goal }: { sessionId: SessionId; goal: string 
       {busy ? <Loader2Icon className="animate-spin" /> : <DownloadIcon />}
       <span className="hidden sm:inline">Export</span>
     </Button>
+  );
+}
+
+function LessonComplete() {
+  return (
+    <section aria-label="Lesson complete" className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border bg-card p-5">
+      <p className="flex items-center gap-2 text-sm">
+        <CheckCircle2Icon className="size-4 shrink-0 text-success" aria-hidden />
+        {PHASE_COPY.done.meaning}
+      </p>
+      <div className="flex gap-2">
+        <Button variant="outline" nativeButton={false} render={<Link href="/review" />}>
+          Review
+        </Button>
+        <Button nativeButton={false} render={<Link href="/" />}>
+          Back to dashboard
+        </Button>
+      </div>
+    </section>
   );
 }
 
@@ -103,6 +124,7 @@ export function SessionLayout({ sessionId, session, loadSubgraph = fetchSubgraph
               <p className="text-muted-foreground">{session.error ?? "Please try sending your message again."}</p>
             </div>
           ) : null}
+          {session.phase === "done" && !streaming ? <LessonComplete /> : null}
           <Composer streaming={streaming} awaitingInteraction={session.awaitingInteraction} onSend={session.send} onStop={session.stop} />
         </div>
         <aside aria-label="Lesson plan and your graph" className="hidden lg:block">

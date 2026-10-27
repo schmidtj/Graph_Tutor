@@ -69,6 +69,11 @@ function toolMarkdown(part: ToolPart, origin: string): string | null {
       return typeof output.url === "string"
         ? `![${String(input?.brief ?? "visual")}](${origin}${output.url})`
         : `*A visual could not be made: ${String(input?.brief ?? "")}*`;
+    case "animate":
+      if (!output) return null;
+      return typeof output.url === "string"
+        ? `[Interactive visual: ${String(input?.brief ?? "")}](${origin}${output.url})`
+        : `*An interactive visual could not be made: ${String(input?.brief ?? "")}*`;
     case "finish_probe":
       return output ? "---\n\n*Probe finished. Planning the lesson.*" : null;
     case "set_current_node":

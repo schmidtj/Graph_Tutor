@@ -1,4 +1,5 @@
 import type { ChatItem, ModelOption, ReviewNext, ReviewStats, SessionSummary } from "@/lib/api-types";
+import { widgetDocument } from "@/lib/tutor/widgetDocument";
 import type {
   ConceptDetail,
   ConceptId,
@@ -175,6 +176,17 @@ const MERMAID_OK = [
   "```",
 ].join("\n");
 
+const WIDGET_CODE = `const ctx = viz.canvas();
+const speed = viz.slider({ label: "Speed", min: 0.5, max: 3, step: 0.5, value: 1, format: (v) => v + "×" });
+viz.animate((t) => {
+  ctx.clearRect(0, 0, viz.width, viz.height);
+  const x = 60 + ((t * 120 * speed.value) % 520);
+  ctx.strokeStyle = "#111"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(40, 300); ctx.lineTo(600, 300); ctx.stroke();
+  ctx.fillStyle = "#5a60d0"; ctx.beginPath(); ctx.arc(x, 280, 20, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#111"; ctx.font = "18px sans-serif"; ctx.fillText("x = " + Math.round(x - 60), 40, 60);
+});`;
+
 const DIAGRAM_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180"><rect width="320" height="180" fill="#ffffff"/><path d="M20 160 Q160 160 300 20" fill="none" stroke="#5a60d0" stroke-width="3"/><line x1="60" y1="170" x2="300" y2="40" stroke="#dc9d34" stroke-width="2" stroke-dasharray="6 4"/><circle cx="120" cy="140" r="5" fill="#3da469"/><circle cx="240" cy="75" r="5" fill="#3da469"/><text x="130" y="165" font-family="sans-serif" font-size="12" fill="#4a5163">secant through two points</text></svg>`;
 
 export const fixtureItems: ChatItem[] = [
@@ -272,6 +284,15 @@ export const fixtureItems: ChatItem[] = [
     id: "v-ready",
     brief: "A secant line through two points on a curve",
     url: `data:image/svg+xml;utf8,${encodeURIComponent(DIAGRAM_SVG)}`,
+    failed: false,
+  },
+  { kind: "widget", id: "w-loading", brief: "A ball rolling at constant speed", url: null, failed: false },
+  { kind: "widget", id: "w-failed", brief: "A wave packet spreading over time", url: null, failed: true },
+  {
+    kind: "widget",
+    id: "w-ready",
+    brief: "A ball rolling at constant speed, with a speed slider",
+    url: `data:text/html;charset=utf-8,${encodeURIComponent(widgetDocument(WIDGET_CODE, "A ball rolling at constant speed"))}`,
     failed: false,
   },
   {

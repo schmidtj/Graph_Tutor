@@ -24,6 +24,8 @@ export type SessionSummary = {
 export type SessionPayload = SessionSummary & {
   plan: LessonPlan | null;
   messages: UIMessage[];
+  /** A tutor turn is still running on the server; `messages` catch up once it ends. */
+  turnRunning: boolean;
 };
 
 /** POST /api/sessions body. Response: SessionSummary. */
@@ -58,6 +60,7 @@ export type ChatItem =
   | { kind: "plan"; id: string; plan: LessonPlan | null; result: PresentPlanResult | null }
   | { kind: "research"; id: string; query: string; brief: string | null }
   | { kind: "visual"; id: string; brief: string; url: string | null; failed: boolean }
+  | { kind: "widget"; id: string; brief: string; url: string | null; failed: boolean }
   | { kind: "phase_change"; id: string; phase: Phase }
   | { kind: "node_event"; id: string; nodeKey: string; label: string; event: "current" | "done" };
 

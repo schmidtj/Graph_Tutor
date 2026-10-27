@@ -25,6 +25,11 @@ function inputOf(part: ToolPart): Obj | null {
   return part.input && typeof part.input === "object" ? (part.input as Obj) : null;
 }
 
+/** A streaming present_plan input is partial JSON (e.g. `nodes: []` with no edges yet), never a LessonPlan. */
+function planInputOf(part: ToolPart): LessonPlan | null {
+  return part.state === "input-streaming" ? null : asLessonPlan(inputOf(part));
+}
+
 function asLessonPlan(value: Obj | null): LessonPlan | null {
   if (!value || !Array.isArray(value.nodes)) return null;
   const nodes = value.nodes as Obj[];
@@ -55,7 +60,7 @@ function toolItems(part: ToolPart): ChatItem[] {
     }
     case "present_plan": {
       const result = output as PresentPlanResult | null;
-      const draft = asLessonPlan(input);
+      const draft = planInputOf(part);
       const plan = draft && result?.approved ? { ...draft, approved: true } : draft;
       const items: ChatItem[] = [{ kind: "plan", id, plan, result }];
       if (result?.approved) items.push({ kind: "phase_change", id: `${id}:phase`, phase: "teach" });
@@ -74,6 +79,16 @@ function toolItems(part: ToolPart): ChatItem[] {
       return [
         {
           kind: "visual",
+          id,
+          brief: typeof input?.brief === "string" ? input.brief : "",
+          url: typeof output?.url === "string" ? output.url : null,
+          failed: output?.failed === true || part.state === "output-error",
+        },
+      ];
+    case "animate":
+      return [
+        {
+          kind: "widget",
           id,
           brief: typeof input?.brief === "string" ? input.brief : "",
           url: typeof output?.url === "string" ? output.url : null,
@@ -127,7 +142,7 @@ export function deriveSessionState(messages: UIMessage[], initial: SessionState)
       const name = getToolName(part);
       const output = outputOf(part);
       if (name === "present_plan") {
-        const draft = asLessonPlan(inputOf(part));
+        const draft = planInputOf(part);
         const approved = (output as PresentPlanResult | null)?.approved === true;
         if (draft) state = { ...state, plan: { ...draft, approved } };
         if (approved) state = { ...state, phase: "teach" };

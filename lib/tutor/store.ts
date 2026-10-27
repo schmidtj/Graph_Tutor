@@ -60,6 +60,43 @@ export function loadMessages(sessionId: SessionId): UIMessage[] {
     .map((row) => row.message);
 }
 
+type RunningTurn = { count: number; generation: number };
+
+/** Turns outlive the request that started them, so this is per process, shared across route bundles. */
+const globalForTurns = globalThis as typeof globalThis & { __runningTurns?: Map<SessionId, RunningTurn> };
+const runningTurns = (globalForTurns.__runningTurns ??= new Map<SessionId, RunningTurn>());
+
+function runningTurn(sessionId: SessionId): RunningTurn {
+  const state = runningTurns.get(sessionId) ?? { count: 0, generation: 0 };
+  runningTurns.set(sessionId, state);
+  return state;
+}
+
+/**
+ * Counts every in-flight turn for the session. The returned generation stays current
+ * until a later turn starts, so an older turn can avoid overwriting that turn's messages.
+ */
+export function trackTurn(sessionId: SessionId, turn: Promise<unknown>): number {
+  const state = runningTurn(sessionId);
+  state.count += 1;
+  state.generation += 1;
+  const generation = state.generation;
+  const done = () => {
+    state.count -= 1;
+    if (state.count < 0) state.count = 0;
+  };
+  void turn.then(done, done);
+  return generation;
+}
+
+export function isTurnRunning(sessionId: SessionId): boolean {
+  return (runningTurns.get(sessionId)?.count ?? 0) > 0;
+}
+
+export function isCurrentTurn(sessionId: SessionId, generation: number): boolean {
+  return runningTurns.get(sessionId)?.generation === generation;
+}
+
 export function saveMessages(sessionId: SessionId, list: UIMessage[]): void {
   const db = getDb();
   db.transaction((tx) => {

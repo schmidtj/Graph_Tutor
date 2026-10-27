@@ -52,6 +52,8 @@ const messages: UIMessage[] = [
       { type: "tool-set_current_node", toolCallId: "n1", state: "output-available", input: { key: "map" }, output: { nodeKey: "map", label: "Linear map", event: "current", plan: draft } },
       { type: "tool-visualize", toolCallId: "v1", state: "output-available", input: { brief: "v and Av" }, output: { url: "/api/visuals/x.png" } },
       { type: "tool-visualize", toolCallId: "v2", state: "output-available", input: { brief: "too much" }, output: { failed: true } },
+      { type: "tool-animate", toolCallId: "w1", state: "output-available", input: { brief: "v sweeps" }, output: { url: "/api/widgets/w.html" } },
+      { type: "tool-animate", toolCallId: "w2", state: "input-available", input: { brief: "still building" } },
       { type: "tool-complete_node", toolCallId: "n2", state: "output-available", input: { key: "map" }, output: { nodeKey: "map", label: "Linear map", event: "done", plan: afterNode } },
       { type: "text", text: "Now eigenvectors", state: "streaming" },
       { type: "tool-quiz", toolCallId: "q2", state: "input-streaming", input: undefined },
@@ -83,8 +85,10 @@ describe("toChatItems", () => {
       { kind: "node_event", id: "n1", nodeKey: "map", label: "Linear map", event: "current" },
       { kind: "visual", id: "v1", brief: "v and Av", url: "/api/visuals/x.png", failed: false },
       { kind: "visual", id: "v2", brief: "too much", url: null, failed: true },
+      { kind: "widget", id: "w1", brief: "v sweeps", url: "/api/widgets/w.html", failed: false },
+      { kind: "widget", id: "w2", brief: "still building", url: null, failed: false },
       { kind: "node_event", id: "n2", nodeKey: "map", label: "Linear map", event: "done" },
-      { kind: "assistant_text", id: "a2:4", markdown: "Now eigenvectors", streaming: true },
+      { kind: "assistant_text", id: "a2:6", markdown: "Now eigenvectors", streaming: true },
       { kind: "quiz", id: "q2", quiz: null, grade: null },
     ]);
   });
@@ -98,6 +102,25 @@ describe("deriveSessionState", () => {
   it("keeps the initial state when no part changes it", () => {
     const initial = { phase: "plan" as const, plan: draft };
     expect(deriveSessionState(messages.slice(0, 1), initial)).toBe(initial);
+  });
+});
+
+describe("a present_plan input still streaming", () => {
+  const streaming: UIMessage[] = [
+    {
+      id: "a1",
+      role: "assistant",
+      parts: [{ type: "tool-present_plan", toolCallId: "p1", state: "input-streaming", input: { approach: "From maps", nodes: [] } }],
+    },
+  ];
+
+  it("shows the plan placeholder rather than a half-parsed plan", () => {
+    expect(toChatItems(streaming)).toEqual([{ kind: "plan", id: "p1", plan: null, result: null }]);
+  });
+
+  it("leaves the session's plan alone", () => {
+    const initial = { phase: "plan" as const, plan: null };
+    expect(deriveSessionState(streaming, initial)).toBe(initial);
   });
 });
 
