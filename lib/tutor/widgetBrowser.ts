@@ -1,4 +1,4 @@
-import { chromium, type Browser } from "playwright-core";
+import { chromium, type Browser, type BrowserContext } from "playwright-core";
 
 const LOAD_TIMEOUT_MS = 5000;
 const MAX_SLIDERS_CHECKED = 3;
@@ -26,15 +26,24 @@ function browser(): Promise<Browser> {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+function captureFailure(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const timedOut = error instanceof Error && (error.name === "TimeoutError" || /Timeout \d+ms exceeded/i.test(message));
+  return timedOut
+    ? `The page hung after loading and did not respond within ${LOAD_TIMEOUT_MS / 1000} s. Look for an infinite loop or blocking work after startup, such as inside a frame callback or timer.`
+    : `Capturing the page failed: ${message}`;
+}
+
 /**
  * Runs a widget page offline and records what a learner would see: the first view, later
  * moments if it animates, and each slider at its maximum. Errors short-circuit the frames.
  */
 export async function captureWidget(html: string): Promise<Capture> {
-  const context = await (await browser()).newContext({ viewport: { width: 760, height: 640 }, deviceScaleFactor: 1 });
   const errors: string[] = [];
   const frames: Frame[] = [];
+  let context: BrowserContext | undefined;
   try {
+    context = await (await browser()).newContext({ viewport: { width: 760, height: 640 }, deviceScaleFactor: 1 });
     await context.route("**/*", (route) => route.abort());
     const page = await context.newPage();
     page.setDefaultTimeout(LOAD_TIMEOUT_MS);
@@ -76,7 +85,10 @@ export async function captureWidget(html: string): Promise<Capture> {
       }, initial);
     }
     return { errors, frames };
+  } catch (error) {
+    errors.push(captureFailure(error));
+    return { errors, frames };
   } finally {
-    await context.close().catch(() => {});
+    await context?.close().catch(() => {});
   }
 }
