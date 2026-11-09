@@ -65,6 +65,23 @@ export function ensureCard(conceptId: ConceptId, now = Date.now()): void {
   saveCard(conceptId, createEmptyCard(new Date(now)));
 }
 
+/**
+ * Puts every concept that already has evidence into the review schedule. Concepts learned
+ * before cards existed would otherwise never come due, never reach "solid", and never decay.
+ * Returns how many cards it created.
+ */
+export function backfillCards(now = Date.now()): number {
+  let created = 0;
+  for (const row of getDb().select().from(conceptState).all()) {
+    if (row.evidenceCount <= 0) continue;
+    const id = row.conceptId as ConceptId;
+    if (hasCard(id)) continue;
+    saveCard(id, createEmptyCard(new Date(now)));
+    created += 1;
+  }
+  return created;
+}
+
 export function retrievability(conceptId: ConceptId, now: number): number | null {
   const card = loadCard(conceptId);
   if (!card || card.reps === 0) return null;
@@ -92,13 +109,23 @@ function masteryState(conceptId: ConceptId, card: Card, now: number): ConceptSta
   };
 }
 
+/** How far a lost prerequisite reaches. Two hops covers a lesson's typical chain depth. */
+const DECAY_HOPS = 2;
+/** Per-hop retention factor. Each further hop weakens the effect. */
+const DECAY_FACTOR = 0.85;
+
+/**
+ * A missed prerequisite weakens what was built on it, and what was built on that, with
+ * the effect fading by hop. A dependent reached at two hops is never decayed twice.
+ */
 async function decayDependents(conceptId: ConceptId): Promise<void> {
   const { kg } = await import("@/lib/kg/graph");
-  const dependents = await kg.dependentsOf(conceptId);
-  for (const dependentId of dependents) {
+  const closure = await kg.dependencyClosure(conceptId, DECAY_HOPS);
+  for (const [dependentId, hop] of closure) {
     const row = getDb().select().from(conceptState).where(eq(conceptState.conceptId, dependentId)).get();
     if (!row) continue;
-    const mastery = Math.min(0.999, Math.max(0.001, row.mastery * 0.85));
+    const factor = DECAY_FACTOR ** hop;
+    const mastery = Math.min(0.999, Math.max(0.001, row.mastery * factor));
     getDb().update(conceptState).set({ mastery }).where(eq(conceptState.conceptId, dependentId)).run();
   }
 }
@@ -115,6 +142,8 @@ export async function reviewCard(
   const rating = ratingFor(outcome.kind, confidence);
   const result = scheduler.next(card, new Date(now), rating);
   saveCard(conceptId, result.card);
+  // Only a previously solid concept can rot into a broken foundation. Losing a concept the
+  // learner never held does not weaken anything built on it.
   if (rating === Rating.Again && wasSolid) await decayDependents(conceptId);
 }
 

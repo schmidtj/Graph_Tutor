@@ -1,20 +1,23 @@
 import { eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { getDb } from "@/lib/db/client";
-import { conceptState, quizAttempts, quizzes } from "@/lib/db/schema";
+import { conceptState, quizAttempts, quizzes, sessionConcepts } from "@/lib/db/schema";
 import type {
   ConceptId,
+  Phase,
   PublicQuiz,
   QuizAnswer,
   QuizGrade,
   QuizInput,
   QuizOutcome,
   SessionId,
+  SessionRole,
 } from "@/lib/domain";
-import { deriveStatus, QuizInput as QuizInputSchema } from "@/lib/domain";
+import { QuizInput as QuizInputSchema } from "@/lib/domain";
 import { kg } from "@/lib/kg/graph";
 import { applyEvidence } from "@/lib/mastery/bkt";
-import { ensureCard, hasCard, retrievability, reviewCard } from "@/lib/srs/srs";
+import { ensureCard, retrievability, reviewCard } from "@/lib/srs/srs";
+import { getSession } from "@/lib/tutor/store";
 
 export class QuizNotFoundError extends Error {
   constructor(quizId: string) {
@@ -183,6 +186,16 @@ function upsertMastery(id: ConceptId, mastery: number, evidenceCount: number, la
     .run();
 }
 
+/**
+ * The provenance role earned by answering a quiz in a given phase. Teaching links
+ * "taught" when a node completes, so a graded quiz during teaching adds nothing new.
+ */
+export function provenanceForPhase(phase: Phase): SessionRole | null {
+  if (phase === "probe") return "probed";
+  if (phase === "done") return "reviewed";
+  return null;
+}
+
 export async function gradeQuiz(answer: QuizAnswer, sessionId: SessionId | null): Promise<QuizGrade> {
   const existing = getGrade(answer.quizId);
   if (existing) return existing;
@@ -199,10 +212,6 @@ export async function gradeQuiz(answer: QuizAnswer, sessionId: SessionId | null)
 
   const outcome = outcomeFor(answer, correct);
   const conceptIds = quiz.conceptIds.map((id) => id as ConceptId);
-  const hadCard = new Map(conceptIds.map((id) => [id, hasCard(id)]));
-  for (const id of conceptIds) {
-    if (hadCard.get(id)) await reviewCard(id, outcome, answer.confidence);
-  }
 
   for (const id of conceptIds) {
     const row = getDb().select().from(conceptState).where(eq(conceptState.conceptId, id)).get();
@@ -219,8 +228,11 @@ export async function gradeQuiz(answer: QuizAnswer, sessionId: SessionId | null)
       optionCount: quiz.input.options.length,
       confidence: answer.confidence,
     });
+    // Order matters: reviewCard reads the stored mastery to decide whether this concept
+    // was solid before the answer, so it must run before upsertMastery writes the new value.
+    ensureCard(id);
+    await reviewCard(id, outcome, answer.confidence);
     upsertMastery(id, next.mastery, next.evidenceCount, next.lastEvidenceAt);
-    if (!hadCard.get(id) && deriveStatus(next) === "solid") ensureCard(id);
   }
 
   if (outcome.kind === "wrong" && answer.confidence === "sure") {
@@ -247,5 +259,22 @@ export async function gradeQuiz(answer: QuizAnswer, sessionId: SessionId | null)
 
   const grade = getGrade(answer.quizId);
   if (!grade) throw new Error(`grade for ${answer.quizId} was not stored`);
+
+  if (sessionId) {
+    const role = provenanceForPhase(getSession(sessionId)?.phase ?? "probe");
+    if (role) await kg.linkSession(sessionId, conceptIds, role);
+  } else {
+    // A spaced review has no session of its own. Record it against the sessions that taught
+    // the concept, so a review is never unattributed evidence.
+    for (const id of conceptIds) {
+      const taughtBy = getDb()
+        .select()
+        .from(sessionConcepts)
+        .all()
+        .filter((row) => row.conceptId === id && row.role === "taught")
+        .map((row) => row.sessionId as SessionId);
+      for (const taughtIn of taughtBy) await kg.linkSession(taughtIn, [id], "reviewed");
+    }
+  }
   return grade;
 }

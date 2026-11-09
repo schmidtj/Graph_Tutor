@@ -57,17 +57,17 @@ describe("dueConceptIds", () => {
 });
 
 describe("decay", () => {
-  it("multiplies each dependent's mastery by 0.85 when a solid concept is missed", async () => {
+  it("decays dependents by hop, leaving concepts beyond the hop limit alone", async () => {
     setCanonicalizer(async (items) => items.map((item) => ({ index: item.index, existingId: null })));
-    const [base, dependent, untouched] = await kg.resolveConcepts([
+    const [base, dependent, far] = await kg.resolveConcepts([
       input("Decay base"),
       input("Decay dependent"),
-      input("Decay untouched"),
+      input("Decay far"),
     ]);
-    if (!base || !dependent || !untouched) throw new Error("concepts missing");
+    if (!base || !dependent || !far) throw new Error("concepts missing");
     await kg.addDependencies([
       { from: dependent.id, to: base.id, why: "needs the base" },
-      { from: untouched.id, to: dependent.id, why: "one hop further" },
+      { from: far.id, to: dependent.id, why: "one hop further" },
     ]);
 
     getDb()
@@ -75,25 +75,18 @@ describe("decay", () => {
       .values([
         { conceptId: base.id, mastery: 0.95, evidenceCount: 3, lastEvidenceAt: NOW },
         { conceptId: dependent.id, mastery: 0.8, evidenceCount: 2, lastEvidenceAt: NOW },
-        { conceptId: untouched.id, mastery: 0.8, evidenceCount: 2, lastEvidenceAt: NOW },
+        { conceptId: far.id, mastery: 0.8, evidenceCount: 2, lastEvidenceAt: NOW },
       ])
       .run();
     ensureCard(base.id, NOW);
 
     await reviewCard(base.id, { kind: "wrong", chosen: ["no"] }, "sure", NOW);
 
-    const dependentMastery = getDb()
-      .select()
-      .from(conceptState)
-      .where(eq(conceptState.conceptId, dependent.id))
-      .get()?.mastery;
-    const untouchedMastery = getDb()
-      .select()
-      .from(conceptState)
-      .where(eq(conceptState.conceptId, untouched.id))
-      .get()?.mastery;
-    expect(dependentMastery).toBe(0.68);
-    expect(untouchedMastery).toBe(0.8);
+    const masteryOf = (id: ConceptId) =>
+      getDb().select().from(conceptState).where(eq(conceptState.conceptId, id)).get()?.mastery;
+
+    expect(masteryOf(dependent.id)).toBeCloseTo(0.8 * 0.85, 3);
+    expect(masteryOf(far.id)).toBeCloseTo(0.8 * 0.85 ** 2, 3);
 
     const before = await stats(NOW);
     getDb()
