@@ -130,21 +130,37 @@ async function decayDependents(conceptId: ConceptId): Promise<void> {
   }
 }
 
+export async function reviewCards(
+  conceptIds: readonly ConceptId[],
+  outcome: QuizOutcome,
+  confidence: Confidence | null,
+  now = Date.now(),
+): Promise<void> {
+  const rating = ratingFor(outcome.kind, confidence);
+  const lapsingSolid = new Set<ConceptId>();
+  for (const conceptId of conceptIds) {
+    const card = loadCard(conceptId);
+    if (!card) throw new Error(`No SRS card for ${conceptId}`);
+    if (rating === Rating.Again && deriveStatus(masteryState(conceptId, card, now)) === "solid") {
+      lapsingSolid.add(conceptId);
+    }
+    const result = scheduler.next(card, new Date(now), rating);
+    saveCard(conceptId, result.card);
+  }
+  // Only a previously solid concept can rot into a broken foundation. Losing a concept the
+  // learner never held does not weaken anything built on it.
+  for (const conceptId of [...lapsingSolid].sort((a, b) => a.localeCompare(b))) {
+    await decayDependents(conceptId);
+  }
+}
+
 export async function reviewCard(
   conceptId: ConceptId,
   outcome: QuizOutcome,
   confidence: Confidence | null,
   now = Date.now(),
 ): Promise<void> {
-  const card = loadCard(conceptId);
-  if (!card) throw new Error(`No SRS card for ${conceptId}`);
-  const wasSolid = deriveStatus(masteryState(conceptId, card, now)) === "solid";
-  const rating = ratingFor(outcome.kind, confidence);
-  const result = scheduler.next(card, new Date(now), rating);
-  saveCard(conceptId, result.card);
-  // Only a previously solid concept can rot into a broken foundation. Losing a concept the
-  // learner never held does not weaken anything built on it.
-  if (rating === Rating.Again && wasSolid) await decayDependents(conceptId);
+  await reviewCards([conceptId], outcome, confidence, now);
 }
 
 export async function stats(now = Date.now()): Promise<ReviewStats> {

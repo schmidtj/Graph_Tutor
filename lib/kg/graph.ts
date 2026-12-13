@@ -178,8 +178,8 @@ async function withState(concepts: Concept[]): Promise<GraphNode[]> {
 function exactMatch(name: string, concepts: Concept[]): Concept | undefined {
   const key = normalizeConceptName(name).toLowerCase();
   return (
-    concepts.find((concept) => concept.name.toLowerCase() === key) ??
-    concepts.find((concept) => concept.aliases.some((alias) => alias.toLowerCase() === key))
+    concepts.find((concept) => normalizeConceptName(concept.name).toLowerCase() === key) ??
+    concepts.find((concept) => concept.aliases.some((alias) => normalizeConceptName(alias).toLowerCase() === key))
   );
 }
 
@@ -225,8 +225,11 @@ async function createConcept(input: ConceptInput): Promise<Concept> {
 
 async function appendAlias(concept: Concept, alias: string): Promise<Concept> {
   const trimmed = alias.trim();
-  const key = trimmed.toLowerCase();
-  if (concept.name.toLowerCase() === key || concept.aliases.some((item) => item.toLowerCase() === key)) {
+  const key = normalizeConceptName(trimmed).toLowerCase();
+  if (
+    normalizeConceptName(concept.name).toLowerCase() === key ||
+    concept.aliases.some((item) => normalizeConceptName(item).toLowerCase() === key)
+  ) {
     return concept;
   }
   const aliases = [...concept.aliases, trimmed];

@@ -156,10 +156,24 @@ export function remapOf(groups: readonly MergeGroup[]): Map<string, string> {
   return remap;
 }
 
-/** Rewrites endpoints, drops self-loops and duplicates, and keeps the first non-empty reason. */
+function reaches(adjacency: ReadonlyMap<string, string[]>, start: string, target: string): boolean {
+  const seen = new Set<string>();
+  const stack: string[] = [start];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (current === target) return true;
+    if (seen.has(current)) continue;
+    seen.add(current);
+    for (const next of adjacency.get(current) ?? []) stack.push(next);
+  }
+  return false;
+}
+
+/** Rewrites endpoints, drops self-loops, duplicates, and cycles, and keeps the first non-empty reason. */
 export function remapEdges(edges: readonly RepairEdge[], remap: ReadonlyMap<string, string>): RepairEdge[] {
   const result: RepairEdge[] = [];
   const index = new Map<string, number>();
+  const adjacency = new Map<string, string[]>();
   for (const edge of edges) {
     const from = remap.get(edge.from) ?? edge.from;
     const to = remap.get(edge.to) ?? edge.to;
@@ -167,8 +181,10 @@ export function remapEdges(edges: readonly RepairEdge[], remap: ReadonlyMap<stri
     const key = `${from}->${to}`;
     const at = index.get(key);
     if (at === undefined) {
+      if (reaches(adjacency, to, from)) continue;
       index.set(key, result.length);
       result.push({ from, to, why: edge.why });
+      adjacency.set(from, [...(adjacency.get(from) ?? []), to]);
       continue;
     }
     const existing = result[at]!;

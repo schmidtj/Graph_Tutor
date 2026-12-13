@@ -184,6 +184,28 @@ describe("remapEdges", () => {
     const once = remapEdges(edges, remap);
     expect(remapEdges(once, remap)).toEqual(once);
   });
+
+  it("drops edges that would introduce a prerequisite cycle after merging a chain", () => {
+    const remap = new Map([["a", "c"]]);
+    const edges: RepairEdge[] = [
+      { from: "a", to: "b", why: "a needs b" },
+      { from: "b", to: "c", why: "b needs c" },
+    ];
+    const remapped = remapEdges(edges, remap);
+    expect(remapped).toEqual([{ from: "c", to: "b", why: "a needs b" }]);
+    expect(remapEdges(remapped, remap)).toEqual(remapped);
+
+    const longerRemap = new Map([["a", "d"]]);
+    const longerEdges: RepairEdge[] = [
+      { from: "a", to: "b", why: "a->b" },
+      { from: "b", to: "c", why: "b->c" },
+      { from: "c", to: "d", why: "c->d" },
+    ];
+    expect(remapEdges(longerEdges, longerRemap)).toEqual([
+      { from: "d", to: "b", why: "a->b" },
+      { from: "b", to: "c", why: "b->c" },
+    ]);
+  });
 });
 
 describe("planRenames", () => {

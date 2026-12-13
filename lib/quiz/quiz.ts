@@ -16,7 +16,7 @@ import type {
 import { QuizInput as QuizInputSchema } from "@/lib/domain";
 import { kg } from "@/lib/kg/graph";
 import { applyEvidence } from "@/lib/mastery/bkt";
-import { ensureCard, retrievability, reviewCard } from "@/lib/srs/srs";
+import { ensureCard, retrievability, reviewCards } from "@/lib/srs/srs";
 import { getSession } from "@/lib/tutor/store";
 
 export class QuizNotFoundError extends Error {
@@ -212,6 +212,12 @@ export async function gradeQuiz(answer: QuizAnswer, sessionId: SessionId | null)
 
   const outcome = outcomeFor(answer, correct);
   const conceptIds = quiz.conceptIds.map((id) => id as ConceptId);
+  const now = Date.now();
+
+  // Order matters: reviewCards checks pre-answer mastery for every concept in the quiz
+  // before any prerequisite decay or BKT write, so conceptIds order cannot alter the result.
+  for (const id of conceptIds) ensureCard(id, now);
+  await reviewCards(conceptIds, outcome, answer.confidence, now);
 
   for (const id of conceptIds) {
     const row = getDb().select().from(conceptState).where(eq(conceptState.conceptId, id)).get();
@@ -220,7 +226,7 @@ export async function gradeQuiz(answer: QuizAnswer, sessionId: SessionId | null)
       mastery: row?.mastery ?? 0,
       evidenceCount: row?.evidenceCount ?? 0,
       lastEvidenceAt: row?.lastEvidenceAt ?? null,
-      retrievability: retrievability(id, Date.now()),
+      retrievability: retrievability(id, now),
     };
     const next = applyEvidence(before, {
       correct: outcome.kind === "correct",
@@ -228,10 +234,6 @@ export async function gradeQuiz(answer: QuizAnswer, sessionId: SessionId | null)
       optionCount: quiz.input.options.length,
       confidence: answer.confidence,
     });
-    // Order matters: reviewCard reads the stored mastery to decide whether this concept
-    // was solid before the answer, so it must run before upsertMastery writes the new value.
-    ensureCard(id);
-    await reviewCard(id, outcome, answer.confidence);
     upsertMastery(id, next.mastery, next.evidenceCount, next.lastEvidenceAt);
   }
 

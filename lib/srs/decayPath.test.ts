@@ -99,4 +99,73 @@ describe("decay through the real grading path", () => {
     await answer(base, false);
     expect(masteryOf(dependentConcept.id)).toBe(0.8);
   });
+
+  it("grades a quiz covering both a solid prerequisite and its solid dependent identically regardless of concept order", async () => {
+    async function runOrder(tag: string, reverse: boolean) {
+      const base = input(`Order ${tag} base`);
+      const dependent = input(`Order ${tag} dependent`);
+      const grandchild = input(`Order ${tag} grandchild`);
+      const [baseConcept, dependentConcept, grandchildConcept] = await kg.resolveConcepts([
+        base,
+        dependent,
+        grandchild,
+      ]);
+      if (!baseConcept || !dependentConcept || !grandchildConcept) throw new Error("concepts missing");
+      await kg.addDependencies([
+        { from: dependentConcept.id, to: baseConcept.id, why: "needs base" },
+        { from: grandchildConcept.id, to: dependentConcept.id, why: "needs dependent" },
+      ]);
+
+      for (let index = 0; index < 4; index += 1) {
+        await answer(base, true);
+        await answer(dependent, true);
+      }
+      expect(masteryOf(baseConcept.id)).toBeGreaterThan(0.9);
+      expect(masteryOf(dependentConcept.id)).toBeGreaterThan(0.9);
+
+      getDb()
+        .insert(conceptState)
+        .values({ conceptId: grandchildConcept.id, mastery: 0.8, evidenceCount: 2, lastEvidenceAt: Date.now() })
+        .onConflictDoUpdate({
+          target: conceptState.conceptId,
+          set: { mastery: 0.8, evidenceCount: 2 },
+        })
+        .run();
+
+      counter += 1;
+      const quizId = `decay-order-${tag}-${counter}`;
+      await createQuiz(
+        quizId,
+        {
+          question: `Which claim holds for ${tag}?`,
+          options: OPTIONS,
+          multiSelect: false,
+          correctAnswer: "first",
+          explanation: "The first claim is correct.",
+          shuffle: false,
+          concepts: reverse ? [dependent, base] : [base, dependent],
+        },
+        null,
+      );
+      await gradeQuiz(
+        { quizId, selected: ["second"], dontKnow: false, confidence: "sure", note: null },
+        null,
+      );
+
+      return {
+        base: masteryOf(baseConcept.id),
+        dependent: masteryOf(dependentConcept.id),
+        grandchild: masteryOf(grandchildConcept.id),
+      };
+    }
+
+    const forward = await runOrder("forward", false);
+    const reversed = await runOrder("reversed", true);
+
+    expect(forward.base).toBeCloseTo(reversed.base, 10);
+    expect(forward.dependent).toBeCloseTo(reversed.dependent, 10);
+    expect(forward.grandchild).toBeCloseTo(reversed.grandchild, 10);
+    // Both base (2 hops -> 0.85^2) and dependent (1 hop -> 0.85) were solid before the answer.
+    expect(forward.grandchild).toBeCloseTo(0.8 * 0.85 ** 3, 6);
+  });
 });
