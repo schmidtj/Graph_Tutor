@@ -18,7 +18,7 @@ const backfill = process.argv.includes("--backfill-schedule");
 
 const { cypher } = await import("@/lib/kg/ladybug");
 const { kg } = await import("@/lib/kg/graph");
-const { planMerges, planRenames, remapEdges, remapOf } = await import("@/lib/kg/repair");
+const { hasLongerSchedule, planMerges, planRenames, remapEdges, remapOf } = await import("@/lib/kg/repair");
 const { getDb } = await import("@/lib/db/client");
 const schema = await import("@/lib/db/schema");
 const { conceptState, quizAttempts, quizzes, sessionConcepts, sessions, srsCards } = schema;
@@ -30,7 +30,7 @@ const rows = await cypher<Row>(
   "MATCH (c:Concept) RETURN c.id AS id, c.name AS name, c.statement AS statement, c.domain AS domain, c.aliases AS aliases, c.createdAt AS createdAt",
 );
 const edgeRows = await cypher<{ fromId: string; toId: string; why: string }>(
-  "MATCH (a:Concept)-[r:DEPENDS_ON]->(b:Concept) RETURN a.id AS fromId, b.id AS toId, r.why AS why",
+  "MATCH (a:Concept)-[r:DEPENDS_ON]->(b:Concept) RETURN a.id AS fromId, b.id AS toId, r.why AS why ORDER BY a.id, b.id",
 );
 
 const concepts: RepairConcept[] = rows.map((row) => ({
@@ -103,7 +103,9 @@ for (const rename of renames) console.log(`  ${rename.from}  ->  ${rename.to}`);
 const before = edgeRows.length;
 const after = edges.length;
 const emptyWhy = edges.filter((edge) => edge.why.trim() === "").length;
-console.log(`\nEDGES ${before} -> ${after} (${before - after} self-loops or duplicates removed), ${emptyWhy} still have no reason`);
+console.log(
+  `\nEDGES ${before} -> ${after} (${before - after} self-loops, duplicates, or cycles removed), ${emptyWhy} still have no reason`,
+);
 
 if (!apply) {
   console.log("\nDry run. Re-run with --apply to write these changes.");
@@ -122,6 +124,10 @@ for (const group of groups) {
   );
 
   for (const child of group.absorbed) {
+    await cypher(
+      "MATCH (m:Misconception)-[:ABOUT]->(child:Concept {id: $childId}), (keeper:Concept {id: $keeperId}) MERGE (m)-[:ABOUT]->(keeper)",
+      { childId: child.id, keeperId: group.keeper.id },
+    );
     await cypher("MATCH (c:Concept {id: $id}) DETACH DELETE c", { id: child.id });
 
     const childState = getDb().select().from(conceptState).where(eq(conceptState.conceptId, child.id)).get();
@@ -141,7 +147,22 @@ for (const group of groups) {
       })
       .run();
     getDb().delete(conceptState).where(eq(conceptState.conceptId, child.id)).run();
-    getDb().delete(srsCards).where(eq(srsCards.conceptId, child.id)).run();
+
+    const childCard = getDb().select().from(srsCards).where(eq(srsCards.conceptId, child.id)).get();
+    if (childCard) {
+      const keeperCard = getDb().select().from(srsCards).where(eq(srsCards.conceptId, group.keeper.id)).get();
+      if (hasLongerSchedule(childCard, keeperCard)) {
+        getDb()
+          .insert(srsCards)
+          .values({ conceptId: group.keeper.id, card: childCard.card, due: childCard.due })
+          .onConflictDoUpdate({
+            target: srsCards.conceptId,
+            set: { card: childCard.card, due: childCard.due },
+          })
+          .run();
+      }
+      getDb().delete(srsCards).where(eq(srsCards.conceptId, child.id)).run();
+    }
   }
 }
 
@@ -166,10 +187,20 @@ for (const rename of renames) {
   );
 }
 
-await cypher("MATCH ()-[r:DEPENDS_ON]->() DELETE r");
+const desiredEdges = new Set(edges.map((edge) => `${edge.from}->${edge.to}`));
+const remainingEdges = await cypher<{ fromId: string; toId: string }>(
+  "MATCH (a:Concept)-[:DEPENDS_ON]->(b:Concept) RETURN a.id AS fromId, b.id AS toId",
+);
+for (const existing of remainingEdges) {
+  if (desiredEdges.has(`${existing.fromId}->${existing.toId}`)) continue;
+  await cypher("MATCH (a:Concept {id: $from})-[r:DEPENDS_ON]->(b:Concept {id: $to}) DELETE r", {
+    from: existing.fromId,
+    to: existing.toId,
+  });
+}
 for (const edge of edges) {
   await cypher(
-    "MATCH (a:Concept {id: $from}), (b:Concept {id: $to}) MERGE (a)-[r:DEPENDS_ON]->(b) ON CREATE SET r.why = $why",
+    "MATCH (a:Concept {id: $from}), (b:Concept {id: $to}) MERGE (a)-[r:DEPENDS_ON]->(b) SET r.why = $why",
     { from: edge.from, to: edge.to, why: edge.why },
   );
 }

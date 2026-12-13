@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  hasLongerSchedule,
   planMerges,
   planRenames,
   remapEdges,
@@ -183,6 +184,60 @@ describe("remapEdges", () => {
     const edges: RepairEdge[] = [{ from: "a", to: "z", why: "why" }];
     const once = remapEdges(edges, remap);
     expect(remapEdges(once, remap)).toEqual(once);
+  });
+
+  it("drops edges that would introduce a prerequisite cycle after merging a chain regardless of input order", () => {
+    const remap = new Map([["a", "c"]]);
+    const edges: RepairEdge[] = [
+      { from: "a", to: "b", why: "a needs b" },
+      { from: "b", to: "c", why: "b needs c" },
+    ];
+    const remapped = remapEdges(edges, remap);
+    expect(remapped).toEqual([{ from: "b", to: "c", why: "b needs c" }]);
+    expect(remapEdges([...edges].reverse(), remap)).toEqual(remapped);
+    expect(remapEdges(remapped, remap)).toEqual(remapped);
+
+    const longerRemap = new Map([["a", "d"]]);
+    const longerEdges: RepairEdge[] = [
+      { from: "a", to: "b", why: "a->b" },
+      { from: "b", to: "c", why: "b->c" },
+      { from: "c", to: "d", why: "c->d" },
+    ];
+    const expectedLonger = [
+      { from: "b", to: "c", why: "b->c" },
+      { from: "c", to: "d", why: "c->d" },
+    ];
+    expect(remapEdges(longerEdges, longerRemap)).toEqual(expectedLonger);
+    expect(remapEdges([...longerEdges].reverse(), longerRemap)).toEqual([...expectedLonger].reverse());
+
+    const rewrittenCycleRemap = new Map([
+      ["a1", "x"],
+      ["b1", "y"],
+    ]);
+    const rewrittenCycle: RepairEdge[] = [
+      { from: "b1", to: "x", why: "y->x" },
+      { from: "a1", to: "y", why: "x->y" },
+    ];
+    expect(remapEdges(rewrittenCycle, rewrittenCycleRemap)).toEqual([{ from: "x", to: "y", why: "x->y" }]);
+    expect(remapEdges([...rewrittenCycle].reverse(), rewrittenCycleRemap)).toEqual([
+      { from: "x", to: "y", why: "x->y" },
+    ]);
+  });
+});
+
+describe("hasLongerSchedule", () => {
+  it("prefers the card with more reps, breaking ties by higher stability", () => {
+    const empty = { card: { reps: 0, stability: 0 }, due: 100 };
+    const oneRep = { card: { reps: 1, stability: 2 }, due: 200 };
+    const fiveReps = { card: { reps: 5, stability: 15 }, due: 500 };
+    const fiveRepsHigherStability = { card: { reps: 5, stability: 30 }, due: 600 };
+
+    expect(hasLongerSchedule(empty, undefined)).toBe(true);
+    expect(hasLongerSchedule(oneRep, empty)).toBe(true);
+    expect(hasLongerSchedule(fiveReps, oneRep)).toBe(true);
+    expect(hasLongerSchedule(oneRep, fiveReps)).toBe(false);
+    expect(hasLongerSchedule(fiveRepsHigherStability, fiveReps)).toBe(true);
+    expect(hasLongerSchedule(fiveReps, fiveRepsHigherStability)).toBe(false);
   });
 });
 

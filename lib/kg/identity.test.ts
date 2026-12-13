@@ -61,6 +61,37 @@ describe("normalized names", () => {
     ]);
     expect(concept?.name).toBe("Which vectors stay on their line");
   });
+
+  it("matches a canonicalized snake_case or question-mark alias deterministically on later lookups", async () => {
+    const [canonical] = await kg.resolveConcepts([
+      input("Eigenvector alias target", "A nonzero vector whose direction is preserved by a linear map."),
+    ]);
+    if (!canonical) throw new Error("concept missing");
+
+    setCanonicalizer(async (items: CanonicalizerItem[]) => {
+      modelCalls += 1;
+      return items.map((item) => ({
+        index: item.index,
+        existingId: item.input.name === "eigen_vector_alias?" ? canonical.id : null,
+      }));
+    });
+
+    const [aliased] = await kg.resolveConcepts([
+      input("eigen_vector_alias?", "Different phrasing for a preserved direction."),
+    ]);
+    expect(aliased?.id).toBe(canonical.id);
+
+    const callsBefore = modelCalls;
+    const [repeatRaw] = await kg.resolveConcepts([
+      input("eigen_vector_alias?", "Yet another phrasing that should hit the stored alias."),
+    ]);
+    const [repeatNormalized] = await kg.resolveConcepts([
+      input("Eigen Vector Alias", "Normalized form of the stored alias."),
+    ]);
+    expect(repeatRaw?.id).toBe(canonical.id);
+    expect(repeatNormalized?.id).toBe(canonical.id);
+    expect(modelCalls).toBe(callsBefore);
+  });
 });
 
 describe("in-batch dedupe", () => {
