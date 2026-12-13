@@ -169,28 +169,60 @@ function reaches(adjacency: ReadonlyMap<string, string[]>, start: string, target
   return false;
 }
 
-/** Rewrites endpoints, drops self-loops, duplicates, and cycles, and keeps the first non-empty reason. */
+/**
+ * Rewrites endpoints, drops self-loops, duplicates, and cycles, and keeps the first non-empty reason.
+ * Cycle breaking is independent of input order: edges whose endpoints were not rewritten are kept
+ * before remapped edges, with ties broken deterministically by endpoint id.
+ */
 export function remapEdges(edges: readonly RepairEdge[], remap: ReadonlyMap<string, string>): RepairEdge[] {
-  const result: RepairEdge[] = [];
+  type Candidate = { key: string; edge: RepairEdge; untouched: boolean };
+  const candidates: Candidate[] = [];
   const index = new Map<string, number>();
-  const adjacency = new Map<string, string[]>();
+
   for (const edge of edges) {
     const from = remap.get(edge.from) ?? edge.from;
     const to = remap.get(edge.to) ?? edge.to;
     if (from === to) continue;
+    const untouched = from === edge.from && to === edge.to;
     const key = `${from}->${to}`;
     const at = index.get(key);
     if (at === undefined) {
-      if (reaches(adjacency, to, from)) continue;
-      index.set(key, result.length);
-      result.push({ from, to, why: edge.why });
-      adjacency.set(from, [...(adjacency.get(from) ?? []), to]);
+      index.set(key, candidates.length);
+      candidates.push({ key, edge: { from, to, why: edge.why }, untouched });
       continue;
     }
-    const existing = result[at]!;
-    if (existing.why.trim() === "" && edge.why.trim() !== "") existing.why = edge.why;
+    const existing = candidates[at]!;
+    if (untouched) existing.untouched = true;
+    if (existing.edge.why.trim() === "" && edge.why.trim() !== "") existing.edge.why = edge.why;
   }
-  return result;
+
+  const ordered = [...candidates].sort((a, b) => {
+    if (a.untouched !== b.untouched) return a.untouched ? -1 : 1;
+    return a.edge.from.localeCompare(b.edge.from) || a.edge.to.localeCompare(b.edge.to);
+  });
+
+  const accepted = new Set<string>();
+  const adjacency = new Map<string, string[]>();
+  for (const { key, edge } of ordered) {
+    if (reaches(adjacency, edge.to, edge.from)) continue;
+    accepted.add(key);
+    adjacency.set(edge.from, [...(adjacency.get(edge.from) ?? []), edge.to]);
+  }
+
+  return candidates.filter((candidate) => accepted.has(candidate.key)).map((candidate) => candidate.edge);
+}
+
+export type RepairSrsCard = { card: Record<string, unknown>; due: number };
+
+/** Returns true when `candidate` carries more review history than `current` (more reps, or higher stability on a tie). */
+export function hasLongerSchedule(candidate: RepairSrsCard, current: RepairSrsCard | null | undefined): boolean {
+  if (!current) return true;
+  const candidateReps = Number(candidate.card.reps ?? 0);
+  const currentReps = Number(current.card.reps ?? 0);
+  if (candidateReps !== currentReps) return candidateReps > currentReps;
+  const candidateStability = Number(candidate.card.stability ?? 0);
+  const currentStability = Number(current.card.stability ?? 0);
+  return candidateStability > currentStability;
 }
 
 /** Names that the repair would rewrite, and what they become. */

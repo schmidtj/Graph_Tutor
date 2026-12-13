@@ -130,12 +130,12 @@ async function decayDependents(conceptId: ConceptId): Promise<void> {
   }
 }
 
-export async function reviewCards(
+export function scheduleCards(
   conceptIds: readonly ConceptId[],
   outcome: QuizOutcome,
   confidence: Confidence | null,
   now = Date.now(),
-): Promise<void> {
+): ConceptId[] {
   const rating = ratingFor(outcome.kind, confidence);
   const lapsingSolid = new Set<ConceptId>();
   for (const conceptId of conceptIds) {
@@ -147,11 +147,25 @@ export async function reviewCards(
     const result = scheduler.next(card, new Date(now), rating);
     saveCard(conceptId, result.card);
   }
-  // Only a previously solid concept can rot into a broken foundation. Losing a concept the
-  // learner never held does not weaken anything built on it.
-  for (const conceptId of [...lapsingSolid].sort((a, b) => a.localeCompare(b))) {
+  return [...lapsingSolid].sort((a, b) => a.localeCompare(b));
+}
+
+export async function decayFrom(conceptIds: readonly ConceptId[]): Promise<void> {
+  for (const conceptId of conceptIds) {
     await decayDependents(conceptId);
   }
+}
+
+export async function reviewCards(
+  conceptIds: readonly ConceptId[],
+  outcome: QuizOutcome,
+  confidence: Confidence | null,
+  now = Date.now(),
+): Promise<void> {
+  const lapsingSolid = scheduleCards(conceptIds, outcome, confidence, now);
+  // Only a previously solid concept can rot into a broken foundation. Losing a concept the
+  // learner never held does not weaken anything built on it.
+  await decayFrom(lapsingSolid);
 }
 
 export async function reviewCard(

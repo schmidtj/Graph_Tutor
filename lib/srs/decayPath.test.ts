@@ -165,6 +165,9 @@ describe("decay through the real grading path", () => {
     expect(forward.base).toBeCloseTo(reversed.base, 10);
     expect(forward.dependent).toBeCloseTo(reversed.dependent, 10);
     expect(forward.grandchild).toBeCloseTo(reversed.grandchild, 10);
+    // Both base and dependent started with identical pre-answer mastery; dependent receives
+    // the same BKT update from its clean pre-answer prior, followed by 1-hop decay from base.
+    expect(forward.dependent).toBeCloseTo(forward.base * 0.85, 6);
     // Both base (2 hops -> 0.85^2) and dependent (1 hop -> 0.85) were solid before the answer.
     expect(forward.grandchild).toBeCloseTo(0.8 * 0.85 ** 3, 6);
   });

@@ -16,7 +16,7 @@ import type {
 import { QuizInput as QuizInputSchema } from "@/lib/domain";
 import { kg } from "@/lib/kg/graph";
 import { applyEvidence } from "@/lib/mastery/bkt";
-import { ensureCard, retrievability, reviewCards } from "@/lib/srs/srs";
+import { decayFrom, ensureCard, retrievability, scheduleCards } from "@/lib/srs/srs";
 import { getSession } from "@/lib/tutor/store";
 
 export class QuizNotFoundError extends Error {
@@ -214,10 +214,11 @@ export async function gradeQuiz(answer: QuizAnswer, sessionId: SessionId | null)
   const conceptIds = quiz.conceptIds.map((id) => id as ConceptId);
   const now = Date.now();
 
-  // Order matters: reviewCards checks pre-answer mastery for every concept in the quiz
-  // before any prerequisite decay or BKT write, so conceptIds order cannot alter the result.
+  // Order matters: scheduleCards checks pre-answer mastery before any BKT write or
+  // prerequisite decay, applyEvidence updates every concept from its pre-answer mastery,
+  // and decayFrom then decays dependents of any solid concept that lapsed.
   for (const id of conceptIds) ensureCard(id, now);
-  await reviewCards(conceptIds, outcome, answer.confidence, now);
+  const lapsingSolid = scheduleCards(conceptIds, outcome, answer.confidence, now);
 
   for (const id of conceptIds) {
     const row = getDb().select().from(conceptState).where(eq(conceptState.conceptId, id)).get();
@@ -236,6 +237,8 @@ export async function gradeQuiz(answer: QuizAnswer, sessionId: SessionId | null)
     });
     upsertMastery(id, next.mastery, next.evidenceCount, next.lastEvidenceAt);
   }
+
+  await decayFrom(lapsingSolid);
 
   if (outcome.kind === "wrong" && answer.confidence === "sure") {
     const selected = new Set(answer.selected);

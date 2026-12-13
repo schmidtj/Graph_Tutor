@@ -18,7 +18,7 @@ const backfill = process.argv.includes("--backfill-schedule");
 
 const { cypher } = await import("@/lib/kg/ladybug");
 const { kg } = await import("@/lib/kg/graph");
-const { planMerges, planRenames, remapEdges, remapOf } = await import("@/lib/kg/repair");
+const { hasLongerSchedule, planMerges, planRenames, remapEdges, remapOf } = await import("@/lib/kg/repair");
 const { getDb } = await import("@/lib/db/client");
 const schema = await import("@/lib/db/schema");
 const { conceptState, quizAttempts, quizzes, sessionConcepts, sessions, srsCards } = schema;
@@ -30,7 +30,7 @@ const rows = await cypher<Row>(
   "MATCH (c:Concept) RETURN c.id AS id, c.name AS name, c.statement AS statement, c.domain AS domain, c.aliases AS aliases, c.createdAt AS createdAt",
 );
 const edgeRows = await cypher<{ fromId: string; toId: string; why: string }>(
-  "MATCH (a:Concept)-[r:DEPENDS_ON]->(b:Concept) RETURN a.id AS fromId, b.id AS toId, r.why AS why",
+  "MATCH (a:Concept)-[r:DEPENDS_ON]->(b:Concept) RETURN a.id AS fromId, b.id AS toId, r.why AS why ORDER BY a.id, b.id",
 );
 
 const concepts: RepairConcept[] = rows.map((row) => ({
@@ -151,9 +151,7 @@ for (const group of groups) {
     const childCard = getDb().select().from(srsCards).where(eq(srsCards.conceptId, child.id)).get();
     if (childCard) {
       const keeperCard = getDb().select().from(srsCards).where(eq(srsCards.conceptId, group.keeper.id)).get();
-      const childReps = Number(childCard.card.reps ?? 0);
-      const keeperReps = keeperCard ? Number(keeperCard.card.reps ?? 0) : -1;
-      if (!keeperCard || (keeperReps === 0 && childReps > 0)) {
+      if (hasLongerSchedule(childCard, keeperCard)) {
         getDb()
           .insert(srsCards)
           .values({ conceptId: group.keeper.id, card: childCard.card, due: childCard.due })
