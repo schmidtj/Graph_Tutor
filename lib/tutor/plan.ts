@@ -10,6 +10,9 @@ import {
 import { kg } from "@/lib/kg/graph";
 import { updateSession } from "@/lib/tutor/store";
 
+/** Used when a plan node names no domain, so a node still lands somewhere sensible. */
+const FALLBACK_DOMAIN = "general";
+
 export function draftPlan(input: PresentPlanInput, concepts: Concept[]): LessonPlan {
   return {
     approach: input.approach,
@@ -50,14 +53,29 @@ export function markNode(plan: LessonPlan, key: string, status: "current" | "don
   };
 }
 
+export function domainOf(input: PresentPlanInput): string {
+  const declared = input.nodes.find((node) => node.domain?.trim())?.domain?.trim();
+  return declared ?? FALLBACK_DOMAIN;
+}
+
 async function storeDraft(sessionId: SessionId, input: PresentPlanInput): Promise<LessonPlan> {
+  const domain = domainOf(input);
   const concepts = await kg.resolveConcepts(
-    input.nodes.map((node) => ConceptInput.parse({ name: node.label, statement: node.statement, kind: node.kind })),
+    input.nodes.map((node) =>
+      ConceptInput.parse({
+        name: node.label,
+        statement: node.statement,
+        kind: node.kind,
+        domain: node.domain?.trim() || domain,
+      }),
+    ),
   );
   const byKey = new Map(input.nodes.map((node, i) => [node.key, concepts[i].id]));
   await kg.addDependencies(
     input.edges.map((edge) => ({ from: byKey.get(edge.from)!, to: byKey.get(edge.to)!, why: edge.why ?? "" })),
   );
+  // Best effort by contract: kg.linkToExisting never throws, so a link failure never costs the plan.
+  await kg.linkToExisting(concepts);
   const plan = draftPlan(input, concepts);
   updateSession(sessionId, { plan });
   return plan;

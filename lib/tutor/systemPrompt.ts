@@ -190,8 +190,10 @@ Available tools: ask_user_question, get_learner_context, research, present_plan.
 Research the topic, reason out the plan, then call \`present_plan\`. Wait for the learner's response. If they request changes, revise and present again. Do not teach until the plan is approved.`,
   teach: `## Current phase: Teach
 
-Available tools: quiz, ask_user_question, research, visualize, animate, set_current_node, complete_node, finish_session.
-Teach the approved plan node by node. Call \`set_current_node\` with the node's key when you start it, and \`complete_node\` after its quiz-check lands. One reasoning step per message. When the goal node is complete, call \`finish_session\`.`,
+Available tools: quiz, ask_user_question, get_learner_context, research, visualize, animate, set_current_node, complete_node, finish_session.
+Teach the approved plan node by node. Call \`set_current_node\` with the node's key when you start it, and \`complete_node\` after its quiz-check lands. One reasoning step per message. When the goal node is complete, call \`finish_session\`.
+
+Use \`get_learner_context\` whenever a node touches something the learner studied before, especially in another subject. The graph block below was read at the start of the turn; the learner's earlier work is the reason this node may land faster than a cold topic would.`,
   done: `## Current phase: Done
 
 The lesson is finished. Answer follow-up questions briefly and accurately. Suggest what to learn next if asked.`,
@@ -242,7 +244,7 @@ export function buildSystemPrompt(input: PromptInput): string {
     BASE,
     PHASE_RULES[input.phase],
     `## The learner's stated goal\n\n${input.goal}`,
-    `## The learner's knowledge graph\n\n${summarizeLearnerContext(input.learnerContext)}`,
+    `## The learner's knowledge graph\n\nThese are concepts the learner met in earlier lessons, ranked by relevance to the goal. They can come from more than one subject, and a cross-subject dependency is the most valuable thing on this list. Mastery already earned here is yours to build on; do not re-teach it.\n\n${summarizeLearnerContext(input.learnerContext)}`,
   ];
   if (input.phase === "teach" && input.plan?.approved) {
     sections.push(`## The approved plan\n\n${summarizePlan(input.plan)}`);

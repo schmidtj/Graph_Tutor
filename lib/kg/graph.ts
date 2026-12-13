@@ -17,45 +17,19 @@ import type {
   GraphView,
   KnowledgeGraph,
   LearnerContext,
+  LinkOptions,
   QuizAttempt,
   SessionId,
   SessionRole,
 } from "@/lib/domain";
-import { ConceptKind, deriveStatus } from "@/lib/domain";
+import { ConceptKind, deriveStatus, type MasteryStatus } from "@/lib/domain";
 import { cypher } from "@/lib/kg/ladybug";
+import { findExactMatch, selectCandidates } from "@/lib/kg/retrieval";
+import { normalizeConceptName, statementKey } from "@/lib/kg/text";
 import { retrievability } from "@/lib/srs/srs";
 
-const STOPWORDS = new Set([
-  "a",
-  "an",
-  "the",
-  "of",
-  "and",
-  "or",
-  "to",
-  "in",
-  "on",
-  "for",
-  "with",
-  "by",
-  "from",
-  "at",
-  "as",
-  "is",
-  "are",
-  "was",
-  "were",
-  "be",
-  "been",
-  "that",
-  "this",
-  "it",
-  "its",
-  "into",
-  "over",
-  "than",
-]);
-
+/** How many lexical candidates the model rerank sees. */
+const CANDIDATE_CAP = 20;
 const NODE_CAP = 40;
 
 export type CanonicalizerCandidate = {
@@ -121,13 +95,6 @@ export function setCanonicalizer(next: Canonicalizer): void {
 
 function conceptId(id: string): ConceptId {
   return id as ConceptId;
-}
-
-function tokens(text: string): string[] {
-  return text
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((token) => token.length > 0 && !STOPWORDS.has(token));
 }
 
 function asNumber(value: LbugValue, label: string): number {
@@ -209,40 +176,35 @@ async function withState(concepts: Concept[]): Promise<GraphNode[]> {
 }
 
 function exactMatch(name: string, concepts: Concept[]): Concept | undefined {
-  const key = name.trim().toLowerCase();
+  const key = normalizeConceptName(name).toLowerCase();
   return (
-    concepts.find((concept) => concept.name.toLowerCase() === key) ??
-    concepts.find((concept) => concept.aliases.some((alias) => alias.toLowerCase() === key))
+    concepts.find((concept) => normalizeConceptName(concept.name).toLowerCase() === key) ??
+    concepts.find((concept) => concept.aliases.some((alias) => normalizeConceptName(alias).toLowerCase() === key))
   );
 }
 
+/** Lexical candidates for the canonicalizer, scored by the shared ranking. */
 function topCandidates(input: ConceptInput, concepts: Concept[]): CanonicalizerCandidate[] {
-  const wanted = new Set(tokens(input.name));
-  return concepts
-    .map((concept) => {
-      const have = new Set(tokens(`${concept.name} ${concept.aliases.join(" ")} ${concept.statement}`));
-      let score = 0;
-      for (const token of wanted) if (have.has(token)) score += 1;
-      return { concept, score };
-    })
-    .sort((a, b) => b.score - a.score || a.concept.id.localeCompare(b.concept.id))
-    .slice(0, 8)
-    .map(({ concept }) => ({
-      id: concept.id,
-      name: concept.name,
-      statement: concept.statement,
-      aliases: concept.aliases,
-    }));
+  const query = `${input.name} ${input.statement}`;
+  return selectCandidates(query, concepts, { limit: 8 }).map((concept) => ({
+    id: concept.id,
+    name: concept.name,
+    statement: concept.statement,
+    aliases: concept.aliases,
+  }));
 }
 
 async function createConcept(input: ConceptInput): Promise<Concept> {
+  const name = normalizeConceptName(input.name);
+  const raw = input.name.trim();
+  const aliases = raw !== name ? [raw] : [];
   const concept: Concept = {
     id: conceptId(nanoid()),
-    name: input.name.trim(),
+    name,
     statement: input.statement,
     kind: input.kind,
     domain: input.domain,
-    aliases: [],
+    aliases,
     createdAt: Date.now(),
   };
   await cypher(
@@ -263,8 +225,11 @@ async function createConcept(input: ConceptInput): Promise<Concept> {
 
 async function appendAlias(concept: Concept, alias: string): Promise<Concept> {
   const trimmed = alias.trim();
-  const key = trimmed.toLowerCase();
-  if (concept.name.toLowerCase() === key || concept.aliases.some((item) => item.toLowerCase() === key)) {
+  const key = normalizeConceptName(trimmed).toLowerCase();
+  if (
+    normalizeConceptName(concept.name).toLowerCase() === key ||
+    concept.aliases.some((item) => normalizeConceptName(item).toLowerCase() === key)
+  ) {
     return concept;
   }
   const aliases = [...concept.aliases, trimmed];
@@ -277,11 +242,26 @@ async function appendAlias(concept: Concept, alias: string): Promise<Concept> {
 
 async function resolveConcepts(inputs: ConceptInput[]): Promise<Concept[]> {
   const byId = new Map((await loadConcepts()).map((concept) => [concept.id, concept]));
+  const byStatement = new Map<string, Concept>();
+  for (const concept of byId.values()) {
+    const key = statementKey(concept.statement);
+    if (key.length > 0 && !byStatement.has(key)) byStatement.set(key, concept);
+  }
   const resolved: Array<Concept | undefined> = new Array(inputs.length);
   const pending: number[] = [];
 
+  /** Identity that needs no model: same name, same alias, or the same statement text. */
+  const deterministicMatch = (candidate: ConceptInput): Concept | undefined => {
+    const key = statementKey(candidate.statement);
+    if (key.length > 0) {
+      const hit = byStatement.get(key);
+      if (hit) return hit;
+    }
+    return exactMatch(candidate.name, [...byId.values()]);
+  };
+
   for (let index = 0; index < inputs.length; index += 1) {
-    const hit = exactMatch(inputs[index]!.name, [...byId.values()]);
+    const hit = deterministicMatch(inputs[index]!);
     if (hit) resolved[index] = hit;
     else pending.push(index);
   }
@@ -296,9 +276,15 @@ async function resolveConcepts(inputs: ConceptInput[]): Promise<Concept[]> {
     for (const decision of await canonicalizer(items)) decisions.set(decision.index, decision.existingId);
   }
 
+  const remember = (concept: Concept): void => {
+    byId.set(concept.id, concept);
+    const key = statementKey(concept.statement);
+    if (key.length > 0 && !byStatement.has(key)) byStatement.set(key, concept);
+  };
+
   for (const index of pending) {
     const input = inputs[index]!;
-    const again = exactMatch(input.name, [...byId.values()]);
+    const again = deterministicMatch(input);
     if (again) {
       resolved[index] = again;
       continue;
@@ -309,12 +295,12 @@ async function resolveConcepts(inputs: ConceptInput[]): Promise<Concept[]> {
     const existing = wanted && allowed.has(wanted) ? byId.get(conceptId(wanted)) : undefined;
     if (existing) {
       const updated = await appendAlias(existing, input.name);
-      byId.set(updated.id, updated);
+      remember(updated);
       resolved[index] = updated;
       continue;
     }
     const created = await createConcept(input);
-    byId.set(created.id, created);
+    remember(created);
     resolved[index] = created;
   }
 
@@ -333,10 +319,37 @@ async function requireEndpoints(from: ConceptId, to: ConceptId): Promise<void> {
   if (!ids.has(from) || !ids.has(to)) throw new Error(`dependency endpoint missing: ${from} -> ${to}`);
 }
 
+/**
+ * True when `from` already transitively depends on `to`'s new dependent, meaning this edge
+ * would close a cycle. A prerequisite cycle has no meaning and breaks the DAG the lesson
+ * plan and the graph view both rely on.
+ */
+async function wouldCycle(from: ConceptId, to: ConceptId): Promise<boolean> {
+  const rows = await cypher<{ fromId: string; toId: string }>(
+    "MATCH (a:Concept)-[:DEPENDS_ON]->(b:Concept) RETURN a.id AS fromId, b.id AS toId",
+  );
+  const prerequisites = new Map<string, string[]>();
+  for (const row of rows) {
+    prerequisites.set(row.fromId, [...(prerequisites.get(row.fromId) ?? []), row.toId]);
+  }
+  // Walk down from `to`. If we reach `from`, the new edge would close a loop.
+  const seen = new Set<string>();
+  const stack: string[] = [to];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (current === from) return true;
+    if (seen.has(current)) continue;
+    seen.add(current);
+    for (const next of prerequisites.get(current) ?? []) stack.push(next);
+  }
+  return false;
+}
+
 async function addDependencies(edges: DependencyEdge[]): Promise<void> {
   for (const edge of edges) {
     if (edge.from === edge.to) continue;
     await requireEndpoints(edge.from, edge.to);
+    if (await wouldCycle(edge.from, edge.to)) continue;
     await cypher(
       "MATCH (a:Concept {id: $from}), (b:Concept {id: $to}) MERGE (a)-[r:DEPENDS_ON]->(b) ON CREATE SET r.why = $why",
       { from: edge.from, to: edge.to, why: edge.why },
@@ -391,16 +404,104 @@ async function viewOf(concepts: Concept[], edges: DependencyEdge[]): Promise<Gra
   };
 }
 
+/**
+ * Chooses which of the lexical candidates the learner actually means. The model sees
+ * names and statements only, and may return only ids from the candidate set. A model
+ * that fails, times out, or invents an id leaves the lexical ranking in place.
+ */
+export type RerankerDecision = { ids: string[] };
+
+export type RerankerItem = {
+  query: string;
+  candidates: { id: string; name: string; statement: string; domain: string; status: MasteryStatus }[];
+};
+
+export type Reranker = (item: RerankerItem) => Promise<RerankerDecision>;
+
+const rerankSchema = z.object({
+  ids: z.array(z.string()),
+});
+
+async function llmReranker(item: RerankerItem): Promise<RerankerDecision> {
+  if (item.candidates.length === 0) return { ids: [] };
+  const { output } = await generateText({
+    model: modelFor("canonicalizer"),
+    maxOutputTokens: 2000,
+    providerOptions: { openrouter: { reasoning: { max_tokens: 1200 } } },
+    output: Output.object({ schema: rerankSchema, name: "relevant_concepts" }),
+    system: [
+      "You decide which concepts a learner's request is actually about.",
+      "Return the ids of every candidate that the request touches, including concepts from a different subject that it asks about by name.",
+      "Prefer candidates whose name or statement the request names, restates, or asks to build on.",
+      "Drop candidates that are only loosely related by shared vocabulary.",
+      "Return an empty list when no candidate is genuinely relevant. Never invent an id.",
+    ].join(" "),
+    prompt: JSON.stringify({
+      request: item.query,
+      candidates: item.candidates.map(({ id, name, statement, domain, status }) => ({
+        id,
+        name,
+        statement,
+        domain,
+        mastery: status,
+      })),
+    }),
+  });
+  return { ids: output?.ids ?? [] };
+}
+
+let reranker: Reranker = llmReranker;
+
+export function setReranker(next: Reranker): void {
+  reranker = next;
+}
+
+/** Below this many candidates there is nothing to disambiguate, so skip the model call. */
+const RERANK_MIN_CANDIDATES = 3;
+
+/** Lexical seeds, narrowed by the model when it has an opinion, never widened by it. */
+async function chooseSeeds(query: string, concepts: Concept[]): Promise<ConceptId[]> {
+  const exact = findExactMatch(query, concepts);
+  const candidates = selectCandidates(query, concepts, { limit: CANDIDATE_CAP });
+  if (candidates.length === 0) return exact ? [exact.id] : [];
+  if (candidates.length < RERANK_MIN_CANDIDATES) return candidates.map((concept) => concept.id);
+
+  const byId = new Map(concepts.map((concept) => [concept.id, concept]));
+  const nodes = await withState(candidates);
+  const allowed = new Set(candidates.map((concept) => concept.id));
+  let chosen: ConceptId[] = candidates.map((concept) => concept.id);
+
+  try {
+    const decision = await reranker({
+      query,
+      candidates: nodes.map((node) => ({
+        id: node.id,
+        name: node.name,
+        statement: node.statement,
+        domain: node.domain,
+        status: node.status,
+      })),
+    });
+    const kept = decision.ids
+      .map((id) => conceptId(id))
+      .filter((id) => allowed.has(id) && byId.has(id));
+    if (kept.length > 0) chosen = [...new Set(kept)];
+  } catch {
+    // A blocked or failing rerank must not empty the context block.
+  }
+
+  if (exact && !chosen.some((id) => id === exact.id)) chosen = [exact.id, ...chosen];
+  return chosen.map((id) => conceptId(id));
+}
+
 async function learnerContext(query: string): Promise<LearnerContext> {
-  const queryTokens = tokens(query);
-  if (queryTokens.length === 0) return { related: [], edges: [], misconceptions: [] };
   const concepts = await loadConcepts();
+  if (concepts.length === 0) return { related: [], edges: [], misconceptions: [] };
+  const seeds = await chooseSeeds(query, concepts);
+  if (seeds.length === 0) return { related: [], edges: [], misconceptions: [] };
+
   const edges = await loadEdges();
   const byId = new Map(concepts.map((concept) => [concept.id, concept]));
-  const seeds = concepts.filter((concept) => {
-    const text = [concept.name, concept.statement, ...concept.aliases].join(" ").toLowerCase();
-    return queryTokens.every((token) => text.includes(token));
-  });
   const ordered: Concept[] = [];
   const seen = new Set<ConceptId>();
   const add = (id: ConceptId) => {
@@ -410,8 +511,9 @@ async function learnerContext(query: string): Promise<LearnerContext> {
     seen.add(id);
     ordered.push(concept);
   };
-  for (const seed of seeds) add(seed.id);
-  let frontier = seeds.map((seed) => seed.id);
+  for (const seed of seeds) add(seed);
+  let frontier = [...seeds];
+  // Seed first, then grow outward. A neighbour seen on hop 1 is not revisited on hop 2.
   for (let hop = 0; hop < 2 && ordered.length < NODE_CAP; hop += 1) {
     const next: ConceptId[] = [];
     for (const edge of edges) {
@@ -508,9 +610,158 @@ async function dependentsOf(id: ConceptId): Promise<ConceptId[]> {
   return rows.map((row) => conceptId(row.id)).sort((a, b) => a.localeCompare(b));
 }
 
+/** Dependents within `maxHops`, best distance per concept. Used to decay a whole strand. */
+async function dependencyClosure(id: ConceptId, maxHops: number): Promise<Map<ConceptId, number>> {
+  const result = new Map<ConceptId, number>();
+  if (maxHops <= 0) return result;
+  const rows = await cypher<{ fromId: string; toId: string }>(
+    "MATCH (d:Concept)-[:DEPENDS_ON]->(c:Concept) RETURN d.id AS fromId, c.id AS toId",
+  );
+  // Edge direction: a dependent points at its prerequisite. Walk backwards.
+  const prerequisitesOf = new Map<string, string[]>();
+  for (const row of rows) {
+    prerequisitesOf.set(row.toId, [...(prerequisitesOf.get(row.toId) ?? []), row.fromId]);
+  }
+  let frontier: ConceptId[] = [id];
+  const seen = new Set<ConceptId>([id]);
+  for (let hop = 1; hop <= maxHops && frontier.length > 0; hop += 1) {
+    const next: ConceptId[] = [];
+    for (const current of frontier) {
+      for (const dependent of prerequisitesOf.get(current) ?? []) {
+        const dependents = conceptId(dependent);
+        if (seen.has(dependents)) continue;
+        seen.add(dependents);
+        result.set(dependents, hop);
+        next.push(dependents);
+      }
+    }
+    frontier = next;
+  }
+  return result;
+}
+
+/**
+ * The cross-session link. Plan nodes get attached to concepts the learner already met,
+ * which is what turns per-session islands into one graph. A deterministic pre-filter
+ * keeps the model call small; a model failure simply means no new edges that turn.
+ */
+export type LinkProposal = { nodeName: string; existingId: string; why: string };
+
+export type LinkerItem = {
+  nodes: { name: string; statement: string; domain: string }[];
+  existing: { id: string; name: string; statement: string; domain: string }[];
+};
+
+export type Linker = (item: LinkerItem) => Promise<LinkProposal[]>;
+
+const linkSchema = z.object({
+  links: z.array(
+    z.object({
+      nodeName: z.string(),
+      existingId: z.string(),
+      why: z.string().min(1),
+    }),
+  ),
+});
+
+async function llmLinker(item: LinkerItem): Promise<LinkProposal[]> {
+  if (item.nodes.length === 0 || item.existing.length === 0) return [];
+  const { output } = await generateText({
+    model: modelFor("canonicalizer"),
+    maxOutputTokens: 4000,
+    providerOptions: { openrouter: { reasoning: { max_tokens: 2000 } } },
+    output: Output.object({ schema: linkSchema, name: "cross_session_links" }),
+    system: [
+      "You connect a new lesson's concepts to concepts the learner already studied.",
+      "For each new concept, name existing concepts it builds on. A link is valid only when the new concept needs the existing one to be understood.",
+      "Links across subjects are the point, not a mistake. If a new concept genuinely rests on an earlier one from another field, link it.",
+      "nodeName must be copied exactly from the new concepts. existingId must be copied from the existing concepts. why states the dependency in one short sentence, in the form '<new> needs <existing> because ...'.",
+      "Never link a concept to itself, and never invent a name or id. Return an empty list when nothing genuinely connects.",
+    ].join(" "),
+    prompt: JSON.stringify(item),
+  });
+  return output?.links ?? [];
+}
+
+let linker: Linker = llmLinker;
+
+export function setLinker(next: Linker): void {
+  linker = next;
+}
+
+/** How many existing concepts each plan node is compared against. */
+const LINK_CANDIDATES_PER_NODE = 4;
+const LINK_MAX_EDGES = 12;
+
+async function linkToExisting(nodes: Concept[], options: LinkOptions = {}): Promise<DependencyEdge[]> {
+  const maxEdges = options.maxEdges ?? LINK_MAX_EDGES;
+  if (nodes.length === 0) return [];
+  const planIds = new Set(nodes.map((node) => node.id));
+
+  let all: Concept[];
+  try {
+    all = await loadConcepts();
+  } catch {
+    return [];
+  }
+  const existing = all.filter((concept) => !planIds.has(concept.id));
+  if (existing.length === 0) return [];
+
+  const candidates = new Map<string, Concept>();
+  for (const node of nodes) {
+    for (const match of selectCandidates(`${node.name} ${node.statement}`, existing, { limit: LINK_CANDIDATES_PER_NODE })) {
+      candidates.set(match.id, match);
+    }
+  }
+  if (candidates.size === 0) return [];
+
+  let proposals: LinkProposal[];
+  try {
+    proposals = await linker({
+      nodes: nodes.map((node) => ({ name: node.name, statement: node.statement, domain: node.domain })),
+      existing: [...candidates.values()].map((concept) => ({
+        id: concept.id,
+        name: concept.name,
+        statement: concept.statement,
+        domain: concept.domain,
+      })),
+    });
+  } catch {
+    // The lesson still teaches without the link; the repair script can infer it later.
+    return [];
+  }
+
+  const byName = new Map(nodes.map((node) => [node.name, node]));
+  const allowedExisting = new Set(candidates.keys());
+  const edges: DependencyEdge[] = [];
+  const seen = new Set<string>();
+  for (const proposal of proposals) {
+    if (edges.length >= maxEdges) break;
+    const from = byName.get(proposal.nodeName);
+    if (!from || !allowedExisting.has(proposal.existingId)) continue;
+    if (from.id === proposal.existingId) continue;
+    const key = `${from.id}->${proposal.existingId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const why = proposal.why.trim();
+    if (why === "") continue;
+    edges.push({ from: from.id, to: conceptId(proposal.existingId), why });
+  }
+
+  if (edges.length > 0) {
+    try {
+      await addDependencies(edges);
+    } catch {
+      return [];
+    }
+  }
+  return edges;
+}
+
 export const kg: KnowledgeGraph = {
   resolveConcepts,
   addDependencies,
+  linkToExisting,
   recordMisconception,
   linkSession,
   learnerContext,
@@ -518,4 +769,5 @@ export const kg: KnowledgeGraph = {
   fullGraph,
   conceptDetail,
   dependentsOf,
+  dependencyClosure,
 };

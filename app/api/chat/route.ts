@@ -57,6 +57,18 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/**
+ * What to look up in the graph. The goal alone is too coarse once teaching starts, so the
+ * node being taught is included while it is current. That is what makes a mid-lesson
+ * lookup find the earlier work the current step actually rests on.
+ */
+export function retrievalQuery(session: SessionRecord): string {
+  const parts = [session.goal];
+  const current = session.plan?.nodes.find((node) => node.status === "current");
+  if (current) parts.push(`${current.label}. ${current.statement}`);
+  return parts.join(" ");
+}
+
 export async function POST(request: Request) {
   const body = Body.safeParse(await request.json().catch(() => null));
   if (!body.success) return Response.json({ error: "expected {sessionId, message}" }, { status: 400 });
@@ -81,26 +93,35 @@ export async function POST(request: Request) {
   try {
     saveMessages(sessionId, merged.messages);
     const settings = getSettings();
-    const learnerContext = await kg.learnerContext(session.goal);
-    const instructionsFor = (s: SessionRecord) =>
+    // One retrieval per turn. A step re-runs inside the same turn would repeat the model
+    // rerank for no new information, so the context is computed once and reused.
+    let contextCache: { key: string; value: Awaited<ReturnType<typeof kg.learnerContext>> } | null = null;
+    const contextFor = async (s: SessionRecord) => {
+      const key = retrievalQuery(s);
+      if (contextCache?.key === key) return contextCache.value;
+      const value = await kg.learnerContext(key);
+      contextCache = { key, value };
+      return value;
+    };
+    const instructionsFor = async (s: SessionRecord) =>
       buildSystemPrompt({
         goal: s.goal,
         phase: s.phase,
         plan: s.plan,
-        learnerContext,
+        learnerContext: await contextFor(s),
         learningPhilosophy: settings.learningPhilosophy,
       });
     const tools = tutorTools(sessionId);
 
     const result = streamText({
       model: modelFor("tutor"),
-      instructions: instructionsFor(session),
+      instructions: await instructionsFor(session),
       messages: await convertToModelMessages(merged.messages, { ignoreIncompleteToolCalls: true }),
       tools,
       activeTools: activeToolsFor(session.phase),
-      prepareStep: () => {
+      prepareStep: async () => {
         const current = getSession(sessionId) ?? session;
-        return { activeTools: activeToolsFor(current.phase), instructions: instructionsFor(current) };
+        return { activeTools: activeToolsFor(current.phase), instructions: await instructionsFor(current) };
       },
       stopWhen: isStepCount(20),
     });

@@ -88,6 +88,11 @@ export type LearnerContext = {
 export interface KnowledgeGraph {
   resolveConcepts(inputs: ConceptInput[]): Promise<Concept[]>;
   addDependencies(edges: DependencyEdge[]): Promise<void>;
+  /**
+   * Attach plan concepts to concepts from earlier sessions. Never throws: linking is
+   * additive, and a failed link must not cost the learner their plan.
+   */
+  linkToExisting(nodes: Concept[], options?: LinkOptions): Promise<DependencyEdge[]>;
   recordMisconception(conceptId: ConceptId, description: string): Promise<void>;
   linkSession(sessionId: SessionId, conceptIds: ConceptId[], role: SessionRole): Promise<void>;
   learnerContext(query: string): Promise<LearnerContext>;
@@ -95,7 +100,11 @@ export interface KnowledgeGraph {
   fullGraph(): Promise<GraphView>;
   conceptDetail(id: ConceptId): Promise<ConceptDetail | null>;
   dependentsOf(id: ConceptId): Promise<ConceptId[]>;
+  /** Dependents within `maxHops`, keyed by distance, best distance per concept. */
+  dependencyClosure(id: ConceptId, maxHops: number): Promise<Map<ConceptId, number>>;
 }
+
+export type LinkOptions = { maxEdges?: number };
 
 export const PHASES = ["probe", "plan", "teach", "done"] as const;
 export type Phase = (typeof PHASES)[number];
@@ -125,7 +134,17 @@ export type ToolName = (typeof TOOL_NAMES)[number];
 export const TOOLS_BY_PHASE: Record<Phase, readonly ToolName[]> = {
   probe: ["quiz", "ask_user_question", "get_learner_context", "research", "finish_probe"],
   plan: ["ask_user_question", "get_learner_context", "research", "present_plan"],
-  teach: ["quiz", "ask_user_question", "research", "visualize", "animate", "set_current_node", "complete_node", "finish_session"],
+  teach: [
+    "quiz",
+    "ask_user_question",
+    "get_learner_context",
+    "research",
+    "visualize",
+    "animate",
+    "set_current_node",
+    "complete_node",
+    "finish_session",
+  ],
   done: [],
 };
 
@@ -136,6 +155,8 @@ export const PlanNodeInput = z.object({
   label: z.string().min(1),
   statement: z.string(),
   kind: ConceptKind,
+  /** Keeps new concepts in the lesson's topic instead of defaulting to "general". */
+  domain: z.string().min(1).optional(),
 });
 
 export const PresentPlanInput = z.object({
