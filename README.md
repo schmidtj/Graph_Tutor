@@ -362,3 +362,9 @@ node --experimental-strip-types --import ./scripts/register-alias.mjs scripts/sm
 ### Dev Fixture Gallery
 
 When running in development (`bun run dev`), visit `/dev/fixtures` or `/dev/fixtures/session` to preview every chat card, quiz state, visual/widget state, and full page against local mock data without making OpenRouter API calls.
+
+---
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
